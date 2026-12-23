@@ -1,0 +1,8 @@
+{
+ "KPAD__Read_HLE": "0x805AAF80",
+ "WPADProbe_HLE": "0x805D6F70",
+ "WPADSetConnectCallback_HLE": "0x805D7090",
+ "OS__ExceptionInit_801a00e0": "0x805B9460",
+ "OS____InitMemoryProtection_801a7dfc": "0x805C0990",
+ "OS____InterruptInit_801a661c": "0x805BF890"
+}

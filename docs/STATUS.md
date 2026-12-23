@@ -1,0 +1,493 @@
+# Status port basara3-nx
+
+Terakhir diperbarui: 23 Desember 2026.
+
+## Ringkasan
+
+| Fase | Status |
+|---|---|
+| 0. Lingkungan | **Selesai.** Toolkit nx-mod + patch basara-2-nx di WSL (`~/nx`), DolphinTool 2609 |
+| 1. Pengenalan disc | **Selesai** (sisa: fps asli, controller). Lihat [FACTS.md](FACTS.md) |
+| 2. Spike kelayakan | **Selesai.** Uji 12: menu, pilih karakter, persiapan dan gameplay tampil dan bisa dimainkan |
+| 3–4. Title screen, gameplay | **Berjalan.** Belum ada stage yang dilaporkan selesai; audio belum dinilai |
+| 5. Performa | **Berjalan.** Uji 12: menu utama ±36 fps, pilih karakter ±22 fps, gameplay ±18 fps. Uji 13: judul 60 fps, menu 48-60, gameplay 13-31 fps; thread game yang membatasi. Build 14 menunggu uji 14 |
+| 6 | Belum |
+
+## Fase 1–2: yang sudah dikerjakan
+
+- Disc diverifikasi (`testing_logs/extract-disc.log`): hanya masalah Low (image
+  rebuild/fakesigned), lalu diekstrak ke `output/disc` (3,4 GB, 19.580 file).
+- `wiinx-new-game` → `~/nx/basara3-nx`; konfigurasi yang di-commit ada di
+  `switch/basara3-nx/`.
+- `wiinx-refresh-map`: 33.769 titik awal fungsi, 1.424 bernama.
+- `wiinx-scan scan` + `wiinx-find-globals --bind`: 323 binding, 60 global
+  (`testing_logs/scan-signatures.txt`, `scan-bindings.log`).
+- `wiinx-scan os-globals`: layout scheduler di `SelectThread` `0x805C295C`
+  → `native/basara3_game.cpp`.
+- `mmioscan.py` (`testing_logs/mmioscan.txt`) + `fninfo.py`: 3 binding manual
+  (`__OSInterruptInit`, `__OSInitMemoryProtection`, `OSExceptionInit`), dicocokkan
+  dengan fungsi yang sama di basara2-nx. Ini mencegah crash "MMIO write blocked"
+  yang dialami Basara 2 di uji ketiga.
+
+## Build 1
+
+Isi: proyek hasil `wiinx-new-game` + peta fungsi + binding (scanner, global,
+manual) + layout OS + diagnosa heap (`basara3_heapcheck.cpp`). Belum ada menu
+port, splash, atau native khusus game.
+
+- Percobaan pertama (`testing_logs/build1.log`): translator .NET berhenti dengan
+  **OutOfMemoryException** setelah leaf inlining (61.195 situs panggil, 522.940
+  instruksi guest diduplikasi) dengan 2 thread translator. Di saat yang sama
+  build lain (`~/kabuto-build`) berjalan di WSL dan memakai ±2,5 GB.
+- Percobaan kedua (`testing_logs/build1b.log`, 2 thread, WSL sepi, ±7 GB
+  tersedia): **OutOfMemoryException lagi** di titik yang sama, setelah 88 detik.
+- **Penyebab sebenarnya:** `wiinx-translate` memasang `DOTNET_GCHeapHardLimit`
+  = `HEAP_MB` (bawaan **1.536 MB**, dibuat untuk host kecil seperti Android)
+  setiap kali `--threads` ≤ 2. Basara 2 muat di bawah batas itu; Basara 3 (kode
+  2x lebih besar, 523 ribu instruksi hasil inlining) tidak. Bukan RAM WSL, bukan
+  jumlah thread.
+- Perbaikan: `tools/build-basara3.sh` menjalankan translator dengan
+  `HEAP_MB=5120` (bisa ditimpa dari lingkungan). Toolkit bersama tidak diubah.
+- Percobaan ketiga: `testing_logs/build1c.log`.
+
+Catatan translator:
+
+- 2 entri peta dilewati karena bukan kode: `0x80004744` (string "Metr..." dari
+  "Metrowerks Target Resident Kernel" di `.init`, sama seperti `memset` palsu di
+  Basara 2) dan `0x800066FC` (data).
+- Panggilan ke `0x00000060` dari `0x805B96B0` ada di dalam `OSExceptionInit`,
+  yang diganti native, jadi tidak pernah dijalankan.
+
+## Build 2 (22 Desember 2026, PC ThinkPad) — NRO jadi
+
+PC baru (ThinkPad X13 G2, i7-1165G7, 16 GB). WSL dipasang dari nol: Ubuntu
+24.04 di `D:\WSL\Ubuntu`, RAM 12 GB + swap 8 GB (`%USERPROFILE%\.wslconfig`),
+user `arya` (`tools/install-wsl.ps1`, lalu `tools/setup-wsl.sh`).
+
+- `apt.devkitpro.org` / `pkg.devkitpro.org` menolak koneksi ini (403
+  Cloudflare). `/opt/devkitpro` disalin dari image resmi
+  `devkitpro/devkita64` di Docker Hub (`sha256:1fc388c3…0282`, dengan
+  `skopeo` + `umoci`): GCC 15.2.0 (PC lama: 16.1.0), libnx 4.12.0,
+  deko3d 0.5.0.
+- Translator gagal dikompilasi: peringatan audit NuGet NU1903 (YamlDotNet
+  15.1.2) menjadi error. `build-basara3.sh` sekarang menyetel
+  `NuGetAudit=false`.
+- Terjemahan dan seluruh kompilasi lolos dengan `--jobs 6` (±104 menit), tanpa
+  OOM; swap praktis tidak terpakai (`testing_logs/build2.log`).
+- Link gagal (`undefined reference to uncompress`): patch 0005 mengharapkan
+  proyek game punya `link_libraries.txt`. Ditambahkan (`z`), build ulang
+  `--skip-translate` ±1,5 menit (`testing_logs/build2b.log`).
+- Hasil: `output/switch/basara3-nx/basara3-nx.nro` (314 MB), `system/`, junction
+  `disc`; salinan C++ di `output/recomp/`. Diuji di uji 1.
+
+## Uji 1 (22 Desember 2026, build 2): berhenti di OSInit
+
+Gejala: splash WII NX, layar hitam, lalu tertutup sendiri (±18 detik). Log di
+`testing_logs/run1/`. Runtime, NAND, disc dan renderer siap (2,6 detik), kode
+game mulai berjalan, lalu `OSFatal` dari `OSInit` (`0x805B8F00`, LR
+`0x805B934C`) dengan pesan kosong. Frame yang ditampilkan: 0.
+
+1. **Versi IOS.** SDK Agustus 2010 membandingkan IOS yang berjalan
+   (`0x80003140` = `0x0038161E`) dengan yang diminta disc (`0x80003188`).
+   Runtime tidak mengisi `0x80003188` (0) → "This firmware is an improper
+   version for this SDK" → `OSFatal`.
+2. **Arena MEM1 menimpa stack.** Toolkit menganggap stack 64 KB setelah `.bss`
+   (arena `0x809D25E0`); stack game ini 192 KB (`r1` awal `0x809F25D0`).
+   `ClearArena` menghapus stack yang sedang dipakai: `r30`/`r31` dan alamat
+   kembali `OSInit` menjadi 0 (karena itu pesan fatalnya kosong). Arena yang
+   benar: `0x809F25E0`.
+3. Teks konsol game (OSReport/OSPanic) dibuang oleh native `ConsoleWrite`.
+
+## Build 3 (22 Desember 2026)
+
+- `native/basara3_boot.cpp`: mengisi `0x80003188` dan membetulkan awal arena
+  (`WiinxAfterDataSections`); mencatat teks konsol game sebagai `[guest] ...`
+  di `console.log` (dibatasi 256 KB).
+- Patch toolkit `0006-guest-console-write-hook.patch`: hook weak
+  `WiinxGuestConsoleWrite`; tanpa hook, perilaku toolkit tidak berubah.
+- Tanpa terjemahan ulang (`testing_logs/build3.log`, 2,5 menit). Diuji di uji 2.
+
+## Uji 2 (22 Desember 2026, build 3): 4 frame, lalu macet
+
+Gejala: penghitung 0 fps / 0 ms, layar tidak bergerak. Log di
+`testing_logs/run2/`. Kedua perbaikan build 3 terbukti: `OSInit` selesai, arena
+MEM1 `0x809F25E0`. SC, NAND, DVD (19.925 entri FST), G3D, GX, KPAD dan AX
+menyala, alokator MT Framework dibuat, 3 pembacaan disc, 4 present.
+
+Thread utama lalu berputar di `0x8071B540` (present renderer `0x8071B3A4`):
+sesudah `VIWaitForRetrace` flag flip (renderer + `0x22280`) dibaca **sekali**,
+lalu diulang tanpa dibaca lagi. Flag itu dihapus callback pre-retrace
+`0x8071B79C`. Toolkit melewati penantian kalau frame terlambat ≥ 2 retrace
+(`[viwait] late frame, wait skipped (#1)`), jadi callback belum jalan dan flag
+masih 1. Di dump, flag sudah 0 tetapi `r0` masih 1. Hanya ada satu loop seperti
+ini di kode game (dua lainnya di rutin berhenti SDK, `0x805C0924`/`0x805C096C`).
+
+Tidak menghalangi, untuk dicek nanti: font ROM sistem dijawab nol (tidak ada
+`system/ipl.bin`), ES tidak punya tiket judul (-106), `play_rec.dat` tidak ada.
+
+## Build 4 (22 Desember 2026)
+
+- Patch toolkit `0007-vi-must-wait-hook.patch`: hook weak `WiinxViMustWait`;
+  selama bernilai true, `VIWaitForRetrace` tidak dilewati dan baru kembali
+  sesudah bernilai false. Tanpa hook, perilaku toolkit tidak berubah.
+- `native/basara3_vi.cpp`: mengembalikan flag flip renderer.
+- Konsekuensi: frame yang terlambat menunggu retrace berikutnya, seperti di Wii
+  (bahan Fase 5 kalau fps rendah).
+- `testing_logs/build4.log`, 1,5 menit. Terbukti di uji 3.
+- Diketahui: `setup-wsl.sh` tidak bisa dijalankan ulang di pohon toolkit yang
+  sudah dipatch (cek balik 0002–0004 gagal karena tertimpa patch sesudahnya);
+  pemasangan baru dari nol tidak terpengaruh.
+
+## Uji 3 (22 Desember 2026, build 4): game berjalan, save gagal
+
+Gejala: game berjalan, tetapi menyimpan memunculkan pesan kesalahan. Log di
+`testing_logs/run3/`: ±57 detik, 60 present/detik di menu, tidak ada laporan
+crash Atmosphère. Pesan itu kemungkinan besar layar error milik game sendiri
+(belum ada foto layarnya).
+
+Di detik 7,8–9,1 dan 32–33,9, ISFS menjawab -106 (tidak ada) untuk `/tmp`,
+`/title/00010004/5333484a/data` dan subfoldernya, termasuk `GetUsage` untuk
+`/tmp`. Di Wii, IOS menyediakan `/tmp` kosong setiap boot dan ES membuat folder
+data judul saat disc dijalankan; NAND di kartu SD tidak punya keduanya. Cek
+ruang kosong game (`0x807ED948`: `/tmp` dan folder data) gagal, dan log tidak
+memuat satu pun percobaan membuat file yang gagal. Kesimpulan (belum terbukti di
+Switch): game berhenti sebelum membuat file save.
+
+`[audio] ... peak=0` di seluruh uji 3 dan 4 bukan bukti bug: di dump uji 4 semua
+96 voice AX belum pernah dipakai, dan ucode DSP-nya (`4cc52064`) dikenal toolkit.
+Game belum memutar suara sebelum video pembuka.
+
+## Build 5 (22 Desember 2026)
+
+- `native/basara3_nand.cpp`: sebelum kode game berjalan, membuat dan
+  mengosongkan `/tmp` serta membuat folder data judul (isinya tidak disentuh).
+  Logikanya diuji di host: folder dibuat, `/tmp` kosong, save lama tetap ada.
+- Trace NAND (`debug.nand_trace`) menyala secara bawaan supaya uji 4 mencatat
+  semua permintaan save. **Matikan lagi setelah save terbukti jalan**: setiap
+  baris menulis ke kartu SD.
+- Toolkit tidak diubah; tanpa terjemahan ulang (`testing_logs/build5.log`,
+  2,5 menit). Diuji di uji 4.
+
+## Uji 4 (22 Desember 2026, build 5): save terbentuk, berhenti di video pembuka
+
+Gejala: force close. Log di `testing_logs/run4/`.
+
+- **Save terbentuk.** Semua langkah (`/tmp/sys_tmp/save_h.bin` dan `banner.bin`
+  dibuat, lalu dipindah ke folder data) menjawab 0, dan file
+  `share/save_h.bin` (81.920 byte) serta `banner.bin` ada di kartu SD. Membaca
+  save saat game dibuka lagi belum diuji.
+- **Berhenti di detik ±46**, tepat setelah pustaka video Mobiclip menyala
+  (`RVL_MWM - ACTIMAGINE_MO`): lompatan tidak langsung dari `0x807FCCE8` ke
+  `0x80812EE0`, yang tidak diterjemahkan (`crash_missing_target.txt`).
+- Penyebab: peta fungsi. Pemindai mengenali awal fungsi dari prolog, `bl` dan
+  pointer di data; rutin blok Mobiclip adalah fungsi daun yang alamatnya
+  dimasukkan ke tabel saat runtime. `0x80812EE0` tercatat keliru sebagai
+  `0x80812EF4` (letak `stwu`-nya).
+
+## Build 6 (22 Desember 2026)
+
+- `switch/basara3-nx/functions.extra.map`: 49 awal fungsi di `0x807F7000`–
+  `0x8081C000`, digabung `build-basara3.sh` ke `functions.map`. Dicari dari kode
+  sesudah `blr`/padding yang tidak terdaftar, lalu dicocokkan dengan dump memori
+  uji 4: semua pointer Mobiclip di dump yang belum terdaftar ada di daftar ini.
+- Terjemahan ulang penuh (`testing_logs/build6.log`). Belum diuji di Switch.
+
+## Cara uji di Switch
+
+1. Salin folder `output\switch` ke root kartu SD (lihat README langkah 4–5).
+2. Jalankan `basara3-nx` lewat *title override* (tahan R saat membuka game).
+3. Catat sampai mana: layar status runtime, layar hitam, logo Capcom, menu, crash.
+4. Salin `sdmc:/switch/basara3-nx/logs/` ke `testing_logs/run1/`, plus laporan
+   crash Atmosphère (`sdmc:/atmosphere/crash_reports/`) kalau ada.
+
+Yang paling mungkin muncul di uji pertama (dari pengalaman Basara 2): fungsi
+SDK lain yang menyentuh register tak-teremulasi, macet di frame pacing MT
+Framework (breakpoint FIFO GX / token draw-sync), dan pembacaan file `.arc`.
+
+## Risiko yang sudah terlihat
+
+- `hbm.rso` (HOME Menu Wii) belum diterjemahkan: jangan buka HOME Menu Wii.
+- `GXSetDrawSync`, `GXEnableBreakPt`/`GXDisableBreakPt` tidak ditemukan scanner.
+- API `NAND::*` tingkat tinggi tidak ditemukan scanner: save belum pasti jalan
+  (gagal di uji 3, lihat build 5).
+
+## Uji 5 (22 Desember 2026, build 6): layar hitam
+
+Log di `testing_logs/run5/`, ±86 detik, tanpa crash: game tetap 60 frame/detik
+dengan 1 draw per frame. Aktivitas berhenti di detik ±6,9, sesudah `pause.arc`
+disalin ke `/tmp` dan file berikutnya mulai dibaca dari disc (log `[dvd]` hanya
+mencatat sampai pembacaan #11). Di uji 4 langkah berikutnya (`homebutton`)
+muncul di detik 7,8; kali ini tidak pernah, dan pustaka Mobiclip tidak sempat
+menyala, jadi perbaikan build 6 belum teruji. Belum diketahui apakah ini
+terjadi setiap kali atau kadang-kadang.
+
+## Uji 6 (22 Desember 2026, build 6): macet di "memuat" save
+
+Log di `testing_logs/run6/`. Kali ini loading awal lolos sampai menu (jadi layar
+hitam uji 5 tidak terjadi setiap kali; penyebabnya belum diketahui). Memuat save:
+`banner.bin` dibaca, `ioctl 0x06` pada `share/save_h.bin` menjawab 0, lalu tidak
+ada apa-apa lagi sementara game tetap menggambar. Buka/baca file NAND lewat
+native tidak tercatat di log, jadi panggilan yang menggantung belum terlihat.
+
+## Build 7 (22 Desember 2026, diagnosis)
+
+- `patches/libwii-nx/0001-nand-trace-api-calls.patch`: dengan `debug.nand_trace`,
+  panggilan API NAND native (`[nand] call ...`) dan setiap callback async ikut
+  dicatat. Tanpa trace, perilaku toolkit tidak berubah. `setup-wsl.sh` sekarang
+  juga menerapkan `patches/libwii-nx/`.
+- `native/basara3_dump.cpp`: menyimpan MEM1 sekali di sekitar detik 60 ke
+  `logs/mem1-hang.bin` (untuk `tools/analysis/threads.py`). Hapus sesudah save
+  termuat.
+- Tanpa terjemahan ulang (`testing_logs/build7.log`). Belum diuji.
+
+## Uji 7 (22 Desember 2026, build 7): save termuat, video jalan, crash sesudahnya
+
+Log di `testing_logs/run7/`.
+
+- Save termuat (jadi macet "memuat" uji 6 tidak terulang; penyebabnya tidak
+  pernah terlihat) dan video pembuka jalan lancar, dengan suara (`peak` ±12.000).
+- Stik dan `+` tidak bereaksi: `KPADRead` dan `WPADProbe` game ini (SDK Agustus
+  2010) tidak dikenali pemindai, jadi input tidak pernah sampai ke game.
+- Sesudah video: crash `MMIO read blocked` di `0xCC005036`, dari `AIStopDMA`
+  (`0x805590F0`) yang tidak punya native.
+
+## Build 8 (22 Desember 2026)
+
+- Binding manual: `KPADRead` `0x805AAF80`, `WPADProbe` `0x805D6F70`,
+  `WPADSetConnectCallback` `0x805D7090`. KPADStatus game ini 0xF0 byte; toolkit
+  mengisi 0x84 byte pertama (termasuk Classic Controller).
+- `native/basara3_audio.cpp`: `AIStopDMA`.
+- Trace NAND dan dump MEM1 diagnosis dicabut.
+- Terjemahan ulang (`testing_logs/build8.log`). Belum diuji.
+
+## Uji 8 (22 Desember 2026, build 8): layar memuat tidak selesai
+
+Log di `testing_logs/run8/`.
+
+- Stik dan `+` berfungsi, video pembuka bisa dilewati.
+- Di layar memuat, frame berhenti dipresentasikan (`presents=3415`, sekitar
+  detik 80–90) dan tidak bertambah lagi. Game tidak crash: thread suara
+  (`0x90143380`, tidur 1 ms berulang) dan audio tetap berjalan.
+- Dump memori: thread utama (`0x8097E918`) READY dengan `suspend=1`, dan tidak
+  ada alarm tidur atas namanya. Siapa yang menangguhkannya belum diketahui.
+- Catatan untuk analisis dump: `mem1.bin` ditulis selagi guest berjalan, jadi
+  struktur yang berubah cepat (antrean alarm) bisa tampak tidak urut. Itu bukan
+  bug.
+
+## Build 9 (22 Desember 2026, diagnosis)
+
+- `native/basara3_stall.cpp`: membungkus `OSSuspendThread` (`0x805C34B0`),
+  `OSSleepThread` (`0x805C3640`), `OSResumeThread` (`0x805C3210`); binding
+  scanner-nya dibuat `null`. Kalau 5 detik tidak ada frame baru, baris
+  `[stall]` berisi status semua thread, rantai pemanggil terakhir, dan antrean
+  alarm ditulis ke `console.log` (maksimal 3 kali). Belum memperbaiki apa pun.
+  Hapus sesudah penyebabnya ketemu.
+
+## Uji 9 (22 Desember 2026, build 9): layar hitam sesudah splash
+
+Log di `testing_logs/run9/`. Regresi dari build diagnosis, penyebabnya ada di
+uji 10.
+
+## Build 10 (22 Desember 2026, diagnosis)
+
+- Binding thread dikembalikan seperti build 8.
+- `patches/libdol-nx/0008-thread-event-hook.patch`: hook weak `WiinxThreadEvent`
+  di awal `OSSuspendThread`/`OSSleepThread`/`OSResumeThread`. Tanpa native game,
+  perilaku toolkit tidak berubah.
+- `native/basara3_stall.cpp` memakai hook itu (keluaran `[stall]` sama seperti
+  rencana build 9). Belum diuji.
+
+## Uji 10 (22 Desember 2026, build 10): masih layar hitam
+
+Log di `testing_logs/run10/`. Sama persis dengan uji 9 (`presents=0`), jadi
+penyebabnya bukan binding, melainkan kode yang sama di kedua build:
+`basara3_stall.cpp` menelusuri rantai pemanggil thread audio (`0x80D78130`, hanya
+dua frame) sampai alamat 0. `Memory::TryRead32` di alamat tak valid melempar
+`AccessViolation`, dan di fiber guest itu menggantung (kenapa, belum diselidiki).
+Buktinya: thread audio `state=2 suspend=0`, padahal `OSSuspendThread` sudah
+dimasuki. Pelajaran: native yang jalan di fiber guest harus memeriksa rentang
+alamat sendiri, jangan mengandalkan `TryRead32`.
+
+## Build 11 (22 Desember 2026, diagnosis)
+
+- `basara3_stall.cpp` hanya membaca alamat RAM MEM1/MEM2 yang sah. Diuji di PC
+  dengan dump memori uji 10 dan alamat rusak (ASan/UBSan).
+- Macet di layar memuat (uji 8) belum diperbaiki. Belum diuji di Switch.
+
+## Uji 11 (22 Desember 2026, build 11): layar memuat tidak pernah selesai
+
+Log di `testing_logs/run11/`. Layar hitam uji 9–10 hilang. Movie bisa dilewati
+(detik 30), lalu "Memuat…" terus sampai game ditutup di detik 100.
+
+| Detik | Yang terjadi |
+|---|---|
+| 31–52 | 0–3 fps. Game menyalin `.arc` dari disc ke NAND (`/tmp/nativeWii`), 256 KB sekali tulis, dan tiap tulisan menahan thread game |
+| 52–61 | 60 fps, tetapi CPU guest tidak pernah menganggur |
+| 61–100 | 60 fps, CPU guest menganggur, loading tidak maju |
+
+**Penyebab loading tak berujung.** Di uji 8, watchdog mencatat `osThread=0 ctx=0`
+di fase kedua padahal thread utama sedang jalan dan loader siap jalan
+(`runBits=0x60018000`). Di runtime, satu-satunya yang menolkan `ctx` adalah ujung
+`FiberProc` (`fiber_manager.cpp`), yaitu saat fungsi sebuah thread selesai. Ia
+lalu pindah ke fiber scheduler, dan itu fiber milik thread utama game. Akibatnya:
+
+- thread utama terbangun di tengah tidurnya, tanpa thread aktif;
+- `OSLockMutex`, `OSSleepTicks`, dan `SelectThread` tidak berbuat apa-apa selama
+  thread aktif 0, jadi loader tidak kebagian giliran;
+- hitungan `suspend` thread utama tertinggal di 1, persis dump memori uji 8.
+
+Pemicunya: setiap pembacaan NAND/disc asinkron (`0x807EECC0`, `0x80661DC4`)
+memakai satu thread berumur pendek. Thread mana yang selesai pada saat itu tidak
+bisa dilihat di dump, karena memorinya sudah dibebaskan.
+
+Direproduksi di PC dengan kode scheduler toolkit yang asli
+(`tools/tests/thread-return/run.sh`): tanpa perbaikan, tidur 50 ms berakhir di
+20 ms, thread aktif 0, `suspend=1`, loader 0 dari 40 potongan. Dengan perbaikan
+semuanya benar, juga sesudah 500 thread pendek berturut-turut.
+
+## Build 12 (22 Desember 2026)
+
+- `patches/libdol-nx/0009-thread-return-hook.patch` (hook weak
+  `WiinxThreadReturned`) + `native/basara3_threadexit.cpp`: thread yang fungsinya
+  selesai masuk ke `OSExitThread`, seperti di konsol. Tanpa native game, perilaku
+  toolkit tidak berubah. Basara 2 memakai toolkit yang sama dan mungkin punya bug
+  ini juga (belum diperiksa).
+- `native/basara3_romcache.cpp`: `0x807256A0` (antrean salin ke NAND) selalu
+  menjawab 0, "tidak diterima". Semua pemanggilnya lalu lanjut seperti sesudah
+  penyalinan selesai, dan loader membaca berkasnya dari disc. Ini menghapus fase
+  0–3 fps. Berkas yang disalin sambil ditunggu (`0x80724E74`) tetap disalin.
+- `basara3_stall.cpp` dan patch 0008 dibiarkan sampai uji 12 membuktikan
+  perbaikannya.
+- Belum diuji di Switch.
+
+## Uji 12 (23 Desember 2026, build 12): bisa dimainkan, tapi lambat
+
+Log dan screenshot: `testing_logs/run12/`. Mode genggam, EFB 1280x720, ±150 detik.
+
+- **Perbaikan layar memuat terbukti:** 0 baris `[stall]`, tidak ada crash. Menu,
+  pilih karakter, persiapan, intro stage dan gameplay tampil.
+- Kesalahan yang tersisa di log hanya yang wajar: ISFS -106 untuk
+  `/tmp/nativeWii` dan `play_rec.dat` yang belum ada.
+- **Kamera terbalik** di kedua sumbu (laporan pemain).
+
+| Adegan | ms/frame | Penyebab |
+|---|---|---|
+| Layar judul | 17 | - |
+| Menu utama | 27-32 | thread game (render hanya ±9 ms) |
+| Pilih karakter | 45 | GPU penuh: 21-23 ms/frame render menunggu GPU, hanya ±285 GPU draw |
+| Gameplay | 55 | render 48 ms (baca perintah 18, konversi vertex + draw 29) untuk ±17.000 strip; thread game ±35-42 ms |
+
+- Beberapa detik pertama gameplay 5-7 detik per 60 frame: shader dikompilasi saat
+  pertama dipakai, lalu tersimpan di `cache/shaders.pack`.
+- **Kenapa optimasi Basara 2 tidak terasa:** patch 0003-0005 menyalakannya lewat
+  menu port. Basara 3 belum punya menu itu, jadi semuanya mati (log: "draw thread
+  drew 0 ms").
+- Target fps game sendiri: 60 di stage satu pemain; 30 untuk dua pemain dan
+  cutscene cerita ([FACTS.md](FACTS.md)). Cutscene 30 fps bukan masalah port.
+
+## Build 13 (23 Desember 2026)
+
+Patch toolkit `0010-fast-tev-strip-runs-and-settled-textures.patch` (tanpa bit opsi
+di bawah, shader dan pemeriksaan tekstur sama seperti sebelumnya) dan
+`native/basara3_perf.cpp`:
+
+- **Shader TEV cepat** (opsi `0x200000`): bilangan bulat di dalam float, bukan
+  aritmetika int per komponen. Kode GPU 1280 -> 768, 2560 -> 1280 dan 3328 -> 1536
+  byte untuk tiga susunan umum. `tools/tests/tev-fast/run.sh`: 4.000 susunan acak
+  (16,4 juta piksel), identik kecuali 197 piksel berkabut yang beda 1 dari 255.
+  Shader lama ternyata meleset dari hardware: "setengah" 127,5 (seharusnya 128),
+  masukan tidak dibulatkan ke 8 bit.
+- **Deretan strip:** strip kedua dan seterusnya dari larik yang sama tidak dihitung
+  ulang dan menyambung entri sebelumnya (`gx_deferred.hpp`). Baca perintah 137 ->
+  22 ns per strip di PC. `tools/tests/strip-path/run.sh`: 12.000 aliran acak, 15,9
+  juta vertex, identik.
+- **Thread gambar sendiri** di core 1 (opsi `0x2000`, sudah teruji di basara2-nx).
+- **Tekstur yang tidak berubah** 8 frame berturut-turut diperiksa penuh tiap 8 frame
+  (opsi `0x100000`); sampelnya tetap tiap frame. Sebelumnya 4,4 MB di-hash per frame.
+- **Clock dinaikkan** (dicabut di build 14) selama game berjalan: CPU 1785 MHz, GPU 460,8 MHz (genggam) /
+  768 MHz (dock), memori 1600 MHz; tidak pernah menurunkan. Baterai lebih boros dan
+  konsol lebih hangat. Matikan dengan file kosong
+  `sdmc:/switch/basara3-nx/no_boost.txt`.
+- **Resolusi menyesuaikan** hanya saat GPU yang membatasi: 100% -> 87% -> 75% -> 67%
+  (genggam, minimal 480 baris), naik lagi kalau GPU longgar. Baris `[perf]
+  resolution` di `boot.log`.
+- **Kamera** dibalik di kedua sumbu (`WiinxPortMenuStickInvert` = 3).
+- **Profiler sementara:** 10 detik sampel saat fps rendah, paling banyak 6 kali
+  (`logs/pcsamples*.bin`), untuk melihat isi 35-42 ms thread game.
+- Dicabut: `basara3_stall.cpp` dan patch 0008 (tugasnya selesai).
+
+Hasil: relink 77 detik, `testing_logs/build13.log`, SHA-256 NRO `c91d26d3...e1fd` (build
+= staging). ELF untuk membaca profil: `~/nx/basara3-nx/elf/build13.elf`. Ketiga uji di
+`tools/tests/` lolos.
+
+Belum terbukti di hardware. Gameplay kemungkinan membaik tapi belum tentu 60 fps:
+thread game sendiri lebih lama dari 16,7 ms dan baru bisa dikejar setelah profil uji 13.
+
+## Uji 13 (23 Desember 2026, build 13): stabil, gameplay masih lambat
+
+Log: `testing_logs/run13/`, 258 detik, tidak ada crash, tidak ada screenshot baru.
+Log berhenti tanpa baris keluar, kemungkinan ditutup lewat HOME.
+
+| Adegan | ms per 60 frame | fps |
+|---|---|---|
+| Judul / diam | ±1000 | 60 |
+| Menu utama | 1050-1130 | 53-57 |
+| Menu lain, pilih karakter | 1250-2100 | 29-48 |
+| Gameplay | 1950-4600 | 13-31 |
+
+- **Clock:** kenaikan dari port dikembalikan ke bawaan (CPU 1020, GPU 307, memori
+  1331 MHz) setiap detik oleh Horizon-OC/sys-clk. Permintaan pengguna: port tidak
+  mengubah clock sama sekali; diatur lewat sys-clk/Horizon-OC.
+- **Pembatasnya thread game**, bukan GPU (tunggu GPU 20-29 ms per 60 frame). Thread
+  render sibuk 1000-1500 ms dan thread pipa 900-1380 ms per 60 frame.
+- **Penyebab utama: kode terlalu besar.** 34.428 fungsi game menjadi 290 MB kode
+  mesin dari 8,2 MB kode asli (35 kali). Profil sangat rata: 77% waktu di kode
+  terjemahan tanpa satu fungsi pun yang menonjol, tanda cache instruksi yang terus
+  meleset. Setiap akses memori game membawa jalur lambatnya sendiri.
+- Penurun resolusi turun ke 66% karena lonjakan sesaat waktu memuat, lalu tidak
+  pernah naik lagi.
+
+## Build 14 (23 Desember 2026)
+
+Terjemah ulang penuh. Patch toolkit `0011-slim-guest-access-and-fifo-window.patch`:
+
+- **Akses memori ramping:** jalur cepat tetap di tempat, jalur lambat jadi satu
+  panggilan ke fungsi assembly yang menjaga semua register
+  (`src/cpu/guest_slow_access.cpp`). Tabel halaman disejajarkan 4 KiB supaya
+  alamatnya satu instruksi.
+- **Jendela pipa GX:** tulisan ke FIFO masuk langsung ke penyangga pipa, tanpa
+  melewati fungsi C++ per kata.
+- **Float, paired-single dan CR** ditulis lebih pendek (NEON).
+- Kode terjemahan dikompilasi `-O2 -DWIINX_NO_CALL_HOOK` (`tools/build-basara3.sh`).
+- **Penurun resolusi:** turun hanya setelah tiga jendela berturut-turut dibatasi GPU,
+  dan bisa naik lagi.
+- **Clock tidak disentuh lagi.** `no_boost.txt` tidak berpengaruh dan boleh dihapus.
+
+Uji di PC: `tools/tests/guest-access/run.sh` (bentuk ramping dibanding bentuk lama
+di AArch64 lewat qemu, 150.000 akses acak termasuk ±9.400 fault: sama; 29,2 juta
+nilai float: 0 beda; kesalahan yang sengaja ditanam tertangkap). Tiga uji lama lolos.
+
+Hasil: kode program 311 MB -> 118 MB, NRO 121 MB, build penuh 30 menit (dulu ±105).
+SHA-256 NRO `fbbf28aa...5096` (build = staging), log `testing_logs/build14.log` dan
+`build14b.log`, ELF `~/nx/basara3-nx/elf/build14.elf`.
+
+- **Tekstur tidak lagi dibuang** kalau satu frame mengirim lebih dari 48 MB (memuat
+  stage): ditemukan oleh uji main di PC, belum pernah terlihat di log Switch.
+
+## Uji main di PC (23 Desember 2026, build 14)
+
+`tools/tests/pc-run/run.sh` memuat ELF build Switch apa adanya di qemu-aarch64 dan
+hanya mengganti svc, kartu SD, driver GPU, jendela, audio dan tombol. Tanpa gambar,
+dan kecepatannya bukan kecepatan Switch. Aliran perintah GPU diperiksa (kepala
+perintah dan alamat), tanda selesai ditulis seperti GPU.
+
+- Jalur yang dilalui otomatis: save baru, video pembuka (dilewati), judul, menu, mode
+  cerita, peta, persiapan, pertempuran `st030`, pengaturan, muat save lama.
+- Dua sesi 15 menit dengan tombol acak: tidak ada crash, macet, atau perintah GPU
+  rusak; memori 900-930 MB. Di sini tekstur yang terbuang ditemukan.
+- Dengan perbaikannya, dua sesi lagi masing-masing 15 menit (`PCRUN_SLOW=4`, jam game
+  4x lebih lambat): tidak ada crash atau macet, tekstur tidak lagi terbuang, keluar normal.
+- **Batas fps terbaca dari memori game:** menu 60; pertempuran mode cerita yang diuji
+  (`st030`, dua tokoh `pl028` + `pl023`, `cockpit2P.arc`) 29,97, terukur 29-30. Jadi
+  30 fps di sana adalah permintaan game, bukan kekurangan port.
+- Belum tercakup: stage lain, mode satu tokoh, gambar yang benar, kecepatan di Switch.
