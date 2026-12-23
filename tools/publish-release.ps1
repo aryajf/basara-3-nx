@@ -33,7 +33,11 @@ $inside = [Text.Encoding]::ASCII.GetString($bytes, [int]$nacp + 0x3060, 16).Spli
 if ($inside -ne $version) { throw "NRO berversi $inside, nro.ini $version : build ulang dulu" }
 
 $env:GIT_TERMINAL_PROMPT = '0'
-$filled = "protocol=https`nhost=github.com`n`n" | git credential fill
+# (PowerShell 5.1 can put a byte order mark before what it pipes to a program,
+# and git then does not see "protocol": plain ASCII, one line each)
+$OutputEncoding = New-Object System.Text.ASCIIEncoding
+[Console]::InputEncoding = New-Object System.Text.ASCIIEncoding
+$filled = "protocol=https", "host=github.com", "" | git credential fill
 $token = ($filled | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
 if (-not $token) { throw 'tidak ada kredensial GitHub tersimpan: jalankan "git push" sekali dan login' }
 $headers = @{
