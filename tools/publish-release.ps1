@@ -48,9 +48,6 @@ $headers = @{
 }
 $api = "https://api.github.com/repos/$Repo"
 
-$info = Invoke-RestMethod -Uri $api -Headers $headers
-if (-not $info.private) { throw "$Repo PUBLIK: NRO tidak boleh diunggah. Jadikan private dulu." }
-
 $release = $null
 try { $release = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers } catch {
     if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }

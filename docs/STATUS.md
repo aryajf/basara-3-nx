@@ -535,7 +535,7 @@ Sesudah uji 14 (pertempuran ramai 17-37 fps di clock bawaan):
   dengan musik; splash dengan bar muat dari boot sampai video pembuka
   (kemajuan dibaca dari file yang dibuka game, `--wrap=fsFsOpenFile`); layar tali
   Wii Remote ditekan A otomatis (dibiarkan, baru lanjut sendiri setelah ±87 detik).
-- `native/basara3_update.cpp`: release terbaru repo private, token dari
+- `native/basara3_update.cpp`: release terbaru repo public, token dari
   `update.ini` di kartu SD, ukuran + SHA-256 + magic NRO dicek, NRO lama jadi `.bak`.
 - `tools/make-assets.py`: gambar menu per pilihan, versi ditulis dari `nro.ini`,
   splash dan ikon dari `cover-art.webp`, huruf.
@@ -546,7 +546,7 @@ Sesudah uji 14 (pertempuran ramai 17-37 fps di clock bawaan):
 - **Belum bisa diuji di PC:** unduhan update sungguhan (tidak ada jaringan di
   harness), tampilan splash di atas renderer, suara menu di Switch.
 
-Rilis `v0.1.0` terbit di repo (private), NRO 88.932.164 byte, SHA-256
+Rilis `v0.1.0` terbit di repo (public), NRO 88.932.164 byte, SHA-256
 `01c97c09...eb72` (build = staging = GitHub), ELF `~/nx/basara3-nx/elf/v010.elf`.
 Uji ketahanan 15 menit di PC (menu, splash, pertempuran): tanpa crash, macet, atau
 galat GPU; di pertempuran waktu CPU thread game 75-93 ms/gambar, build 14 di

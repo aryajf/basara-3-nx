@@ -107,37 +107,6 @@ Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
   `main-menu.webp`, `main-menu.mp3`, `cover-art.webp` di root repo (tidak
   di-commit). Tanpa file itu, game langsung mulai tanpa menu.
 
-## Update game dari GitHub
-
-NRO diterbitkan di **Releases** repo ini, yang harus tetap **private**: isinya
-kode game Capcom hasil terjemahan.
-
-**Sekali saja: buat token untuk Switch**
-
-1. GitHub → foto profil → **Settings** → **Developer settings** → **Personal
-   access tokens** → **Fine-grained tokens** → **Generate new token**.
-2. Nama bebas (mis. `basara3-switch`), tentukan masa berlaku.
-3. **Repository access**: *Only select repositories* → `basara-3-nx` saja.
-4. **Permissions** → *Repository permissions* → **Contents: Read-only**. Yang
-   lain biarkan.
-5. **Generate token**, salin (`github_pat_...`; hanya tampil sekali).
-6. Di kartu SD, folder `switch/basara3-nx/`: salin `update.ini.example` menjadi
-   `update.ini`, isi `token = github_pat_...`.
-
-Token itu rahasia: siapa pun yang memegangnya bisa membaca repo ini. Jangan
-dikirim atau di-commit; kalau bocor, hapus di halaman yang sama.
-
-**Setiap ada versi baru (di PC)**
-
-1. Naikkan `version` di `switch/basara3-nx/nro.ini` (mis. `0.1.1`).
-2. Build: `tools/build-basara3.sh output/disc --skip-translate --jobs 6 --stage output`
-3. Commit dan `git push`.
-4. `powershell -ExecutionPolicy Bypass -File toolspublish-release.ps1`
-
-**Di Switch**: nyalakan WiFi, buka game → **Update game** → **A** untuk
-memasang → **A** untuk memuat ulang. NRO lama disimpan sebagai
-`basara3-nx.nro.bak`.
-
 ## Mengirim hasil uji
 
 Setelah mencoba, salin `sdmc:/switch/basara3-nx/logs/` ke
@@ -163,7 +132,7 @@ modul `hbm.rso` yang belum ikut diterjemahkan.
 | `tools/setup-wsl.sh`, `tools/build-uam.sh` | lingkungan build (dari basara-2-nx) |
 | `tools/listen-log.ps1` | penerima log UDP dari Switch |
 | `tools/make-assets.py` | gambar menu/splash, huruf, dan ikon NRO (dipanggil build) |
-| `tools/publish-release.ps1` | terbitkan NRO sebagai release (hanya repo private) |
+| `tools/publish-release.ps1` | terbitkan NRO sebagai release (repo public) |
 | `tools/analysis/` | alat analisis DOL (`mmioscan.py`, `fninfo.py`, `xref.py`), dump thread, profil |
 | `patches/libdol-nx/` | patch toolkit dari basara-2-nx (sudah terpasang di `~/nx/libdol-nx`) |
 | `docs/` | fakta game dan status |

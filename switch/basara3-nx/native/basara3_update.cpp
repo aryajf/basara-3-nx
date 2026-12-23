@@ -186,7 +186,7 @@ void Check(std::string current) {
     } else if (status == 401) {
         Set(UpdatePhase::Failed, "Token ditolak GitHub (salah atau sudah kedaluwarsa). Perbarui token di update.ini.");
     } else if (status == 404 && token.empty()) {
-        Set(UpdatePhase::Failed, "Repo private: isi token GitHub di sdmc:/switch/basara3-nx/update.ini");
+        Set(UpdatePhase::Failed, "Repo public: isi token GitHub di sdmc:/switch/basara3-nx/update.ini");
     } else if (status == 404) {
         Set(UpdatePhase::Failed, "Belum ada release di " + repo + ", atau token tidak diberi akses ke repo itu.");
     } else if (status != 200) {
