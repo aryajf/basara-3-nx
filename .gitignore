@@ -49,3 +49,7 @@ __pycache__/
 
 # Kunci konsol: rahasia, jangan pernah ikut commit
 *.keys
+
+# Gambar dan musik menu awal (bahan milik pihak lain), dan token update
+main-menu*
+update.ini

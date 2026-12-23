@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "basara3_frontend.inc"
+
 void SwitchBootLogExternal(const char* text) noexcept;  // (app/main.cpp) boot.log
 
 // (gx_native_switch.cpp: the same fields in the same order)
@@ -28,10 +30,8 @@ struct WiinxRenderStats {
 // (not 0x100, the older fast texture checks: movies would show old frames)
 extern "C" uint32_t WiinxPortMenuGraphicsOptions() { return 0x002000u | 0x100000u | 0x200000u; }
 
-// ---------- the camera
-//
-// The right stick moved it the other way on both axes (the player, run 12).
-extern "C" uint32_t WiinxPortMenuStickInvert() { return 3u; }
+// (The camera's direction, the frame counter and the full-resolution choice are
+// the start menu's settings: basara3_frontend.cpp.)
 
 namespace {
 
@@ -127,6 +127,9 @@ extern "C" bool WiinxPortMenuEfbSize(uint32_t screenWidth, uint32_t screenHeight
         ++lowest;
     }
     g_lowest = lowest;
+    if (b3::g_settings.fullResolution) {
+        g_step = 0;
+    }
     g_step = std::min(g_step, lowest);
     if (g_step == 0) {
         return false;  // (the screen's own size)

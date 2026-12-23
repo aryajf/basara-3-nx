@@ -117,6 +117,15 @@ Objek `sMain` ada di `*(r13 - 25928)` = `0x809F2650`:
 pemain dan cutscene cerita 30 (`0x80335774`, `0x803359F4`). Terbaca saat berjalan (uji
 PC, build 14): menu 60, pertempuran cerita `st030` dengan dua tokoh 29,97.
 
+## Yang diandalkan kode terjemahan ramping (build 15)
+
+- `GQR0` selalu 0: hanya `__OSPSInit` (`0x805B9814`) yang menulisnya, dengan nilai 0.
+  Jadi `psq_l`/`psq_st` dengan GQR0 selalu sepasang float biasa. GQR2-7 ditulis di
+  beberapa tempat (pustaka NW4R) dan tetap diterjemahkan umum.
+- MEM1 satu blok utuh di alamat host (24 MB); diperiksa saat mulai (`[lean]` di `boot.log`).
+- Fungsi matriks SDK `PSMTX*` dan pasangan `805F8890`, `805FB8D0`, `805FBFD0`, `805FC470`,
+  `805FE540`, `805FEA20`, `80600420` adalah kode terpanas di pertempuran (uji 14).
+
 ## Belum diketahui
 
 - Controller: Wii Remote + Nunchuk pasti. Classic Controller sangat mungkin:

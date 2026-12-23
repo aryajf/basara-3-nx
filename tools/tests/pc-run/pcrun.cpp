@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -998,6 +999,47 @@ static bool H_audrvVoiceAddWaveBuf(AudioDriver*, int id, AudioDriverWaveBuf* w) 
     return true;
 }
 
+// ------------------------------------- the start menu's screen and its audio
+// (libnx's framebuffer and audout: the game itself uses deko3d and audren.)
+// `screen FILE` among the key commands writes what is on it, as a PPM.
+static uint8_t g_menuFrame[1280 * 720 * 4];
+static std::atomic<uint64_t> g_menuFrames{0}, g_menuSamples{0};
+static void* H_framebufferBegin(void*, u32* stride) {
+    if (stride) *stride = 1280 * 4;
+    return g_menuFrame;
+}
+static void H_framebufferEnd(void*) { g_menuFrames.fetch_add(1); }
+static void SaveScreen(const char* path) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return Say("tidak bisa menulis %s", path);
+    fprintf(f, "P6\n1280 720\n255\n");
+    for (size_t i = 0; i < 1280 * 720; ++i) fwrite(g_menuFrame + i * 4, 1, 3, f);
+    fclose(f);
+    Say("layar menu -> %s (%lu gambar, %lu sampel musik)", path, (unsigned long)g_menuFrames.load(),
+        (unsigned long)g_menuSamples.load());
+}
+static std::deque<AudioOutBuffer*> g_outQueue;
+static pthread_mutex_t g_outLock = PTHREAD_MUTEX_INITIALIZER;
+static Result H_audoutAppendAudioOutBuffer(AudioOutBuffer* b) {
+    pthread_mutex_lock(&g_outLock);
+    g_outQueue.push_back(b);
+    const auto* s = static_cast<const int16_t*>(b->buffer);
+    for (size_t i = 0; i < b->data_size / 2; i += 2)
+        if (abs(int(s[i])) > 64) g_menuSamples.fetch_add(1);
+    pthread_mutex_unlock(&g_outLock);
+    return 0;
+}
+static Result H_audoutWaitPlayFinish(AudioOutBuffer** released, u32* count, u64) {
+    pthread_mutex_lock(&g_outLock);
+    AudioOutBuffer* b = g_outQueue.empty() ? nullptr : g_outQueue.front();
+    if (b) g_outQueue.pop_front();
+    pthread_mutex_unlock(&g_outLock);
+    usleep(b ? useconds_t(b->data_size / 4 * 1000000ull / 48000) : 100000);
+    *released = b;
+    *count = b ? 1 : 0;
+    return 0;
+}
+
 // --------------------------------------------------------------- controllers
 
 static std::atomic<uint64_t> g_buttons;
@@ -1033,6 +1075,42 @@ static uint64_t ButtonsOf(std::string text) {
     return mask;
 }
 static void Ms(long ms) { usleep(useconds_t(ms) * 1000 * useconds_t(g_slow)); }
+
+// `profile DIR`: the counters of a profiling build (build-basara3.sh
+// --profile-build) as the .gcda files -fprofile-use reads. The writer is
+// devkitA64's own, linked by run.sh: the format is that compiler's.
+struct gcov_info;
+extern "C" void __gcov_info_to_gcda(const gcov_info*, void (*)(const char*, void*), void (*)(const void*, unsigned, void*),
+                                    void* (*)(unsigned, void*), void*) __attribute__((weak));
+static void SaveProfile(const char* dir) {
+    const auto list = g_byName.find("basara3_gcov_list"), count = g_byName.find("basara3_gcov_count");
+    if (list == g_byName.end() || count == g_byName.end() || __gcov_info_to_gcda == nullptr) {
+        Say("profil: ini bukan build profil");
+        return;
+    }
+    struct Out {
+        const char* dir;
+        FILE* f;
+    };
+    const unsigned files = *reinterpret_cast<const uint32_t*>(count->second);
+    unsigned written = 0;
+    for (unsigned i = 0; i < files; ++i) {
+        Out out{dir, nullptr};
+        __gcov_info_to_gcda(
+            reinterpret_cast<gcov_info* const*>(list->second)[i],
+            [](const char* name, void* arg) {
+                Out* o = static_cast<Out*>(arg);
+                const char* base = strrchr(name, '/');
+                o->f = fopen((std::string(o->dir) + "/" + (base ? base + 1 : name)).c_str(), "wb");
+            },
+            [](const void* data, unsigned size, void* arg) {
+                if (FILE* f = static_cast<Out*>(arg)->f) fwrite(data, 1, size, f);
+            },
+            [](unsigned size, void*) { return malloc(size); }, &out);
+        if (out.f != nullptr && fclose(out.f) == 0) ++written;
+    }
+    Say("profil: %u dari %u berkas ditulis ke %s", written, files, dir);
+}
 
 static const char* g_padFile;
 static void* PadThread(void*) {
@@ -1103,6 +1181,10 @@ static void* PadThread(void*) {
                         Say("[0x%x] = 0x%08x (%g)", at + uint32_t(n) * 4, word, double(__builtin_bit_cast(float, word)));
                     }
                 }
+            } else if (sscanf(line, "screen %99s", word) == 1) {
+                SaveScreen(word);
+            } else if (sscanf(line, "profile %99s", word) == 1) {
+                SaveProfile(word);
             } else if (!strncmp(line, "threads", 7)) {
                 PrintThreads();
             } else if (!strncmp(line, "quit", 4)) {
@@ -1117,14 +1199,25 @@ static void* PadThread(void*) {
     }
 }
 
+// The game thread's processor time: with the same scene, what two builds cost
+// can be compared (qemu's time follows the number of instructions, roughly).
+static std::atomic<pthread_t> g_gameThread{};
+static double GameThreadMs() {
+    clockid_t clock;
+    timespec t{};
+    if (g_gameThread == pthread_t{} || pthread_getcpuclockid(g_gameThread, &clock) != 0 || clock_gettime(clock, &t) != 0) return 0;
+    return double(t.tv_sec) * 1e3 + double(t.tv_nsec) / 1e6;
+}
 static void* StatusThread(void*) {
     uint64_t shown = 0, reads = 0, still = 0, words = 0;
+    double busy = 0;
     for (;;) {
         sleep(10);
         const uint64_t s = g_shown, r = g_readBytes, w = g_gpuWords;
-        Say("gambar %lu (+%lu, %.1f/dtk) | GPU +%.1f MB perintah, %lu draw | baca +%.1f MB, %lu berkas | suara %.0f dtk (%.0f%% bunyi) | "
+        const double ms = GameThreadMs();
+        Say("gambar %lu (+%lu, %.1f/dtk) | thread game %.1f ms/gambar | GPU +%.1f MB perintah, %lu draw | baca +%.1f MB, %lu berkas | suara %.0f dtk (%.0f%% bunyi) | "
             "RSS %lu MB",
-            (unsigned long)s, (unsigned long)(s - shown), double(s - shown) / 10.0, double(w - words) * 4 / 1e6, (unsigned long)g_draws.exchange(0),
+            (unsigned long)s, (unsigned long)(s - shown), double(s - shown) / 10.0, s != shown ? (ms - busy) / double(s - shown) : 0.0, double(w - words) * 4 / 1e6, (unsigned long)g_draws.exchange(0),
             double(r - reads) / 1e6, (unsigned long)g_opened.load(), double(g_audioSamples) / 48000.0,
             g_audioSamples ? 100.0 * double(g_audioLoud) / double(g_audioSamples) : 0.0,
             (unsigned long)(ResidentBytes() >> 20));
@@ -1133,7 +1226,7 @@ static void* StatusThread(void*) {
             Say("MACET? 60 detik tanpa gambar baru; letak semua thread:");
             PrintThreads();
         }
-        shown = s, reads = r, words = w;
+        shown = s, reads = r, words = w, busy = ms;
     }
 }
 
@@ -1202,7 +1295,9 @@ static const Hook kHooks[] = {
     FN(nwindowGetDefault), FN(nwindowIsValid), FN(nwindowGetDimensions), OK(nwindowSetDimensions), OK(nwindowSetCrop),
     OK(nwindowSetTransform), OK(nwindowSetSwapInterval), FN(nwindowConfigureBuffer), FN(nwindowDequeueBuffer),
     FN(nwindowQueueBuffer), FN(nwindowReleaseBuffers),
-    NO(framebufferCreate), NO(framebufferMakeLinear), OK(framebufferClose), OK(consoleInit), OK(consoleUpdate),
+    OK(framebufferCreate), OK(framebufferMakeLinear), OK(framebufferClose), FN(framebufferBegin), FN(framebufferEnd),
+    OK(audoutInitialize), OK(audoutExit), OK(audoutStartAudioOut), OK(audoutStopAudioOut),
+    FN(audoutAppendAudioOutBuffer), FN(audoutWaitPlayFinish), OK(consoleInit), OK(consoleUpdate),
     OK(consoleExit),
     OK(audrenInitialize), OK(audrenExit), OK(audrenStartAudioRenderer), FN(audrvUpdate), FN(audrvVoiceInit),
     FN(audrvVoiceStop), FN(audrvVoiceIsPlaying), FN(audrvVoiceAddWaveBuf),
@@ -1247,7 +1342,11 @@ static void Load(const char* path) {
         const char* names = file + sh[sh[i].sh_link].sh_offset;
         const auto* sym = reinterpret_cast<const Elf64_Sym*>(file + sh[i].sh_offset);
         for (size_t n = 0; n < sh[i].sh_size / sizeof *sym; ++n) {
-            if (ELF64_ST_TYPE(sym[n].st_info) != STT_FUNC || sym[n].st_shndx == SHN_UNDEF) continue;
+            if (sym[n].st_shndx == SHN_UNDEF) continue;
+            if (ELF64_ST_TYPE(sym[n].st_info) == STT_OBJECT && !strncmp(names + sym[n].st_name, "basara3_gcov_", 13)) {
+                g_byName[names + sym[n].st_name] = g_base + sym[n].st_value;  // (`profile`)
+            }
+            if (ELF64_ST_TYPE(sym[n].st_info) != STT_FUNC) continue;
             const char* name = names + sym[n].st_name;
             g_symbols.push_back({g_base + sym[n].st_value, name});
             g_byName.emplace(name, g_base + sym[n].st_value);
@@ -1376,5 +1475,6 @@ int main(int argc, char** argv) {
     };
     first->started = true;
     if (pthread_create(&first->host, nullptr, Boot::Run, first) != 0) Die("pthread_create");
+    g_gameThread = first->host;
     for (;;) pause();
 }

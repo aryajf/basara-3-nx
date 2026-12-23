@@ -1,0 +1,5 @@
+# Untuk tombol "Update game". Salin file ini menjadi update.ini (folder yang
+# sama di kartu SD), lalu isi token GitHub Anda sendiri. Token cukup punya izin
+# "Contents: Read-only" untuk repo basara-3-nx saja. Jangan bagikan file ini.
+token =
+repo = aryajf/basara-3-nx

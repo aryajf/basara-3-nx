@@ -10,7 +10,7 @@ Terakhir diperbarui: 23 Desember 2026.
 | 1. Pengenalan disc | **Selesai** (sisa: fps asli, controller). Lihat [FACTS.md](FACTS.md) |
 | 2. Spike kelayakan | **Selesai.** Uji 12: menu, pilih karakter, persiapan dan gameplay tampil dan bisa dimainkan |
 | 3–4. Title screen, gameplay | **Berjalan.** Belum ada stage yang dilaporkan selesai; audio belum dinilai |
-| 5. Performa | **Berjalan.** Uji 12: menu utama ±36 fps, pilih karakter ±22 fps, gameplay ±18 fps. Uji 13: judul 60 fps, menu 48-60, gameplay 13-31 fps; thread game yang membatasi. Build 14 menunggu uji 14 |
+| 5. Performa | **Berjalan.** Uji 12: menu utama ±36 fps, pilih karakter ±22 fps, gameplay ±18 fps. Uji 13: judul 60 fps, menu 48-60, gameplay 13-31 fps; thread game yang membatasi. Uji 14: menu 55-60 fps; pertempuran 57-58 fps di clock tinggi, 17-37 fps di clock bawaan. Build 15 (v0.1.0) menunggu uji 15 |
 | 6 | Belum |
 
 ## Fase 1–2: yang sudah dikerjakan
@@ -491,3 +491,57 @@ perintah dan alamat), tanda selesai ditulis seperti GPU.
   (`st030`, dua tokoh `pl028` + `pl023`, `cockpit2P.arc`) 29,97, terukur 29-30. Jadi
   30 fps di sana adalah permintaan game, bukan kekurangan port.
 - Belum tercakup: stage lain, mode satu tokoh, gambar yang benar, kecepatan di Switch.
+
+## Uji 14 (23 Desember 2026, build 14): jauh lebih lancar, pertempuran ramai masih drop
+
+Log: `testing_logs/run14/` (dua sesi genggam, tidak ada crash, log utuh sampai akhir).
+
+| Adegan | Sesi 1 (`boot.prev.log`) | Sesi 2 (`boot.log`) |
+|---|---|---|
+| Menu | 59-60 fps | 55-59 fps, sesekali 40-50 |
+| Pertempuran | **57-58 fps** | **17-37 fps** |
+| Cerita dua tokoh (batas game 30) | 30 fps | 25-30 fps |
+
+- **Beda kedua sesi adalah clock CPU.** Semua pekerjaan thread game di sesi 1 selesai
+  1,6-2,2x lebih cepat daripada di sesi 2, dengan build dan adegan yang sebanding: sesi 1
+  berjalan di clock CPU yang lebih tinggi (cocok dengan 1785 MHz), sesi 2 di 1020 MHz
+  bawaan. Clock diatur pengguna (sys-clk/Horizon-OC); port tidak menyentuhnya.
+- **Yang membatasi tetap thread game.** GPU dan thread render menunggu, bukan ditunggu.
+- Profil thread game di pertempuran (`pcsamples_2.bin`, sampel dari bagian yang ramai):
+  75% kode terjemahan, 7% perantara panggilan fungsi, 7% native lain (terbanyak
+  `PSMTXCopy`/`PSMTXIdentity`/`PSMTXConcat` lewat jalur native), 3% `snprintf` untuk
+  jejak pergantian thread, 2% mutex. **Menganggur di bawah 1%**: jam retrace bukan
+  penyebab, jadi tidak diubah.
+
+## Build 15 (23 Desember 2026): kode terjemahan diramping lagi
+
+Sesudah uji 14 (pertempuran ramai 17-37 fps di clock bawaan):
+
+- `tools/lean-shards.py` menulis ulang kode hasil terjemahan ke bentuk pendek di
+  `switch/basara3-nx/lean/guest_lean.h` (akses memori, panggilan, perbandingan dan
+  CR0); `PSMTX*` memakai kode terjemahan; patch toolkit 0012 (jejak thread tidak
+  diformat saat dicatat, tanpa uji jalur NaN); `-fno-caller-saves
+  -freorder-blocks-algorithm=simple`.
+- Fungsi terpanas menyusut jauh (contoh `805FEA20`: 40.764 -> ±14.500 byte), ELF
+  266 -> 223 MB, NRO 121 -> 78 MB.
+- `tools/tests/lean-shards/` (fungsi acak, bentuk lama dibanding baru): 0 fungsi beda.
+- Build pertama **berhenti di awal** (ditemukan di PC, tidak pernah sampai ke
+  Switch): pemeriksaan MEM1 menuntut halaman terakhir ikut jalur cepat, padahal
+  toolkit sengaja mengecek halaman terakhir setiap pemetaan. Pemeriksaan diperbaiki.
+
+## v0.1.0 (23 Desember 2026): menu awal, splash, update
+
+- `native/basara3_frontend.cpp`: menu (Start game, Settings, Update game, Exit)
+  dengan musik; splash dengan bar muat dari boot sampai video pembuka
+  (kemajuan dibaca dari file yang dibuka game, `--wrap=fsFsOpenFile`); layar tali
+  Wii Remote ditekan A otomatis (dibiarkan, baru lanjut sendiri setelah ±87 detik).
+- `native/basara3_update.cpp`: release terbaru repo private, token dari
+  `update.ini` di kartu SD, ukuran + SHA-256 + magic NRO dicek, NRO lama jadi `.bak`.
+- `tools/make-assets.py`: gambar menu per pilihan, versi ditulis dari `nro.ini`,
+  splash dan ikon dari `cover-art.webp`, huruf.
+- Nama di homebrew menu "Sengoku Basara 3: Utage", versi 0.1.0.
+- Uji PC (`tools/tests/pc-run`, kini memalsukan layar menu dan audionya): menu,
+  Settings tersimpan, Exit, Update tanpa jaringan, Start -> splash -> video
+  pembuka tanpa tombol apa pun. `tools/tests/frontend/` lolos.
+- **Belum bisa diuji di PC:** unduhan update sungguhan (tidak ada jaringan di
+  harness), tampilan splash di atas renderer, suara menu di Switch.

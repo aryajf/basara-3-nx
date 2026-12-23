@@ -14,6 +14,8 @@
 #   --translate-threads N  thread translator (default 2; tiap thread butuh GB RAM)
 #   --rescan          pindai ulang native (bindings.json) dengan scanner terbaru
 #   --skip-translate  hanya build ulang, tanpa menerjemahkan lagi
+#   --profile-build   build yang menghitung cabang kode (untuk dilatih di PC, lihat bawah)
+#   --no-build        berhenti setelah kode terjemahan siap (tanpa kompilasi)
 #
 # Hasil: <nx>/basara3-nx/build/basara3-nx.nro. Proyek (recomp.yml, bindings,
 # native/) disalin dari switch/basara3-nx/ di repo ini; kode hasil terjemahan
@@ -26,7 +28,7 @@ template="$repo/switch/basara3-nx"
 GAME_ID=S3HJ08
 DOL_SHA256=$(sed -n 's/^dol_sha256 = "\([0-9a-f]*\)".*/\1/p' "$template/game.toml")
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] || usage
 disc=$1; shift
 NX_ROOT=$HOME/nx
@@ -35,6 +37,8 @@ stage=
 recomp=
 rescan=0
 translate=1
+build=1
+profile_build=0
 tthreads=2
 while [ $# -gt 0 ]; do
     case $1 in
@@ -45,6 +49,8 @@ while [ $# -gt 0 ]; do
         --translate-threads) tthreads=$2; shift 2 ;;
         --rescan) rescan=1; shift ;;
         --skip-translate) translate=0; shift ;;
+        --no-build) build=0; shift ;;
+        --profile-build) profile_build=1; shift ;;
         *) usage ;;
     esac
 done
@@ -72,7 +78,7 @@ sha=$(sha256sum "$disc/sys/main.dol" | cut -d' ' -f1)
 echo "   $game_id rev $revision ($region), main.dol cocok"
 
 echo "== proyek di $game"
-mkdir -p "$game/native"
+mkdir -p "$game/native" "$game/lean"
 # Hanya file yang isinya berubah: menyalin ulang file yang sama memperbarui
 # mtime dan memicu kompilasi/link ulang yang tidak perlu.
 sync_file() {
@@ -82,7 +88,9 @@ for f in recomp.yml game.toml bindings.json globals.json README.md .gitignore; d
     sync_file "$template/$f" "$game/$f"
 done
 # Nama pembuat/versi dan ikon NRO (patch 0003 libdol-nx membaca keduanya);
-# icon.jpg dibuat tools/make-icon.ps1 dari cover-art.jpg dan tidak di-commit.
+# icon.jpg dibuat tools/make-assets.py dari cover-art.webp dan tidak di-commit.
+# make-assets juga membuat gambar menu/splash dan tabelnya (native/basara3_assets.cpp).
+python3 "$here/make-assets.py" "$repo" "$game"
 for f in nro.ini icon.jpg link_libraries.txt; do
     if [ -f "$template/$f" ]; then
         sync_file "$template/$f" "$game/$f"
@@ -93,6 +101,9 @@ done
 for f in "$template"/native/*.cpp "$template"/native/*.inc; do
     [ -f "$f" ] || continue
     sync_file "$f" "$game/native/$(basename "$f")"
+done
+for f in "$template"/lean/*.h; do
+    sync_file "$f" "$game/lean/$(basename "$f")"
 done
 [ "$(readlink "$game/disc" 2>/dev/null)" = "$disc" ] || ln -sfn "$disc" "$game/disc"
 
@@ -170,10 +181,34 @@ else
     rm -f "$tmp"
 fi
 
+# Kode terjemahan ditulis ulang ke bentuk akses memori yang lebih ramping
+# (switch/basara3-nx/lean/guest_lean.h menjelaskan apa dan kenapa).
+echo "== rampingkan kode terjemahan"
+python3 "$here/lean-shards.py" "$game/generated/build_shards/base_common" "$game/lean_orig" --jobs 6
+[ "$build" = 1 ] || exit 0
+
 echo "== build NRO"
-# Kode terjemahan: -O2 lebih kecil dari -O3 dengan jumlah panggilan yang sama, dan
-# game ini tidak memasang kait per panggilan (WIINX_NO_CALL_HOOK, patch 0011).
-WIINX_SHARD_FLAGS=${WIINX_SHARD_FLAGS:--O2 -g0 -DWIINX_NO_CALL_HOOK} \
+# Kode terjemahan: -O2 lebih kecil dari -O3 dengan jumlah panggilan yang sama,
+# game ini tidak memasang kait per panggilan (WIINX_NO_CALL_HOOK, patch 0011)
+# dan tidak pernah melihat tanda/isi NaN (WIINX_HOST_NAN, patch 0012).
+shard_flags="-O2 -g0 -DWIINX_NO_CALL_HOOK -DWIINX_HOST_NAN -fno-caller-saves -freorder-blocks-algorithm=simple"
+# PGO: profil dari permainan di PC memberi tahu compiler bagian mana yang sering
+# jalan (dikumpulkan berdekatan, cabangnya lurus) dan mana yang tidak. Langkahnya:
+#   1. build-basara3.sh ... --profile-build        (NRO ini hanya untuk PC)
+#   2. mainkan di tools/tests/pc-run, tulis profil dengan `profile <DIR>` ke
+#      ~/nx/basara3-nx/profile (nama berkas .gcda = objek shard)
+#   3. build biasa: profil dipakai bila folder itu berisi
+# Fungsi yang tidak pernah jalan saat latihan dikompilasi seperti tanpa profil.
+profile="$game/profile"
+if [ "$profile_build" = 1 ]; then
+    shard_flags="$shard_flags -fprofile-generate=$profile -fprofile-update=single -fno-profile-values"
+    stage=
+elif [ -n "$(ls "$profile" 2>/dev/null | head -1)" ]; then
+    echo "   memakai profil: $(ls "$profile" | wc -l) berkas"
+    shard_flags="$shard_flags -fprofile-use=$profile -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch"
+    shard_flags="$shard_flags -fno-unroll-loops -fno-peel-loops -fno-tracer -fno-split-loops -fno-unswitch-loops -fno-tree-vectorize"
+fi
+WIINX_SHARD_FLAGS=${WIINX_SHARD_FLAGS:-$shard_flags} \
     "$tools/wiinx-build" "$game" --skip-translate --jobs "$jobs"
 nro=$game/build/basara3-nx.nro
 [ -f "$nro" ] || { echo "tidak ada NRO" >&2; exit 1; }
@@ -197,6 +232,7 @@ if [ -n "$stage" ]; then
     else
         echo "   salin juga folder disc: $disc -> sdmc:/switch/basara3-nx/disc/"
     fi
+    [ -f "$out/update.ini" ] || cp "$template/update.ini.example" "$out/"
 fi
 
 if [ -n "$recomp" ]; then

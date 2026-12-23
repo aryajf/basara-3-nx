@@ -1,3 +1,10 @@
 # Library portlibs yang ditautkan ke NRO (patch 0005 libdol-nx).
 # zlib: inflate PNG untuk tekstur kustom.
+# Menu awal dan splash (native/basara3_frontend.cpp): gambar JPEG, musik MP3,
+# unduhan update (curl memakai TLS bawaan Switch). Splash mengikuti file yang
+# dibuka game lewat bungkus fsFsOpenFile.
+-Wl,--wrap=fsFsOpenFile
+jpeg
+mpg123
+curl
 z

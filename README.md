@@ -93,6 +93,51 @@ Fakta disc dan executable: [docs/FACTS.md](docs/FACTS.md).
 6. **Jalankan** dari homebrew menu lewat *title override* (tahan R saat
    membuka sebuah game), bukan applet mode, supaya memori cukup.
 
+## Menu awal, splash, dan pengaturan
+
+Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
+**Settings**, **Update game**, **Exit** (tombol atau layar sentuh).
+
+- **Settings** disimpan di `sdmc:/switch/basara3-nx/settings.ini`: penghitung
+  FPS, resolusi (Otomatis / Penuh), arah kamera, musik menu. Clock Switch tidak
+  pernah diubah oleh game.
+- **Start game** menampilkan splash dengan bar muat sampai video pembuka. Layar
+  tali Wii Remote di baliknya ditekan A secara otomatis.
+- Gambar dan musiknya dibuat saat build (`tools/make-assets.py`) dari
+  `main-menu.webp`, `main-menu.mp3`, `cover-art.webp` di root repo (tidak
+  di-commit). Tanpa file itu, game langsung mulai tanpa menu.
+
+## Update game dari GitHub
+
+NRO diterbitkan di **Releases** repo ini, yang harus tetap **private**: isinya
+kode game Capcom hasil terjemahan.
+
+**Sekali saja: buat token untuk Switch**
+
+1. GitHub → foto profil → **Settings** → **Developer settings** → **Personal
+   access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. Nama bebas (mis. `basara3-switch`), tentukan masa berlaku.
+3. **Repository access**: *Only select repositories* → `basara-3-nx` saja.
+4. **Permissions** → *Repository permissions* → **Contents: Read-only**. Yang
+   lain biarkan.
+5. **Generate token**, salin (`github_pat_...`; hanya tampil sekali).
+6. Di kartu SD, folder `switch/basara3-nx/`: salin `update.ini.example` menjadi
+   `update.ini`, isi `token = github_pat_...`.
+
+Token itu rahasia: siapa pun yang memegangnya bisa membaca repo ini. Jangan
+dikirim atau di-commit; kalau bocor, hapus di halaman yang sama.
+
+**Setiap ada versi baru (di PC)**
+
+1. Naikkan `version` di `switch/basara3-nx/nro.ini` (mis. `0.1.1`).
+2. Build: `tools/build-basara3.sh output/disc --skip-translate --jobs 6 --stage output`
+3. Commit dan `git push`.
+4. `powershell -ExecutionPolicy Bypass -File toolspublish-release.ps1`
+
+**Di Switch**: nyalakan WiFi, buka game → **Update game** → **A** untuk
+memasang → **A** untuk memuat ulang. NRO lama disimpan sebagai
+`basara3-nx.nro.bak`.
+
 ## Mengirim hasil uji
 
 Setelah mencoba, salin `sdmc:/switch/basara3-nx/logs/` ke
@@ -117,7 +162,8 @@ modul `hbm.rso` yang belum ikut diterjemahkan.
 | `tools/build-basara3.sh` | disc → C++ → `.nro` (+ `--stage` folder kartu SD, `--recomp` salinan C++) |
 | `tools/setup-wsl.sh`, `tools/build-uam.sh` | lingkungan build (dari basara-2-nx) |
 | `tools/listen-log.ps1` | penerima log UDP dari Switch |
-| `tools/make-icon.ps1` | ikon NRO 256x256 dari `cover-art.jpg` (opsional) |
+| `tools/make-assets.py` | gambar menu/splash, huruf, dan ikon NRO (dipanggil build) |
+| `tools/publish-release.ps1` | terbitkan NRO sebagai release (hanya repo private) |
 | `tools/analysis/` | alat analisis DOL (`mmioscan.py`, `fninfo.py`, `xref.py`), dump thread, profil |
 | `patches/libdol-nx/` | patch toolkit dari basara-2-nx (sudah terpasang di `~/nx/libdol-nx`) |
 | `docs/` | fakta game dan status |

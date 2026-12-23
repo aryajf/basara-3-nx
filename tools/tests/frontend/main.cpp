@@ -1,0 +1,92 @@
+// The start menu's drawing and the reading of GitHub's answer, on the PC.
+// Writes the screens as PPM pictures into argv[2]; argv[1]: the assets folder.
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "basara3_release.inc"
+#include "basara3_ui.inc"
+
+static int failures = 0;
+#define CHECK(x) \
+    do {         \
+        if (!(x)) { std::printf("GAGAL baris %d: %s\n", __LINE__, #x); ++failures; } \
+    } while (0)
+
+static std::vector<unsigned char> Read(const std::string& path) {
+    std::vector<unsigned char> out;
+    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+        int c;
+        while ((c = std::fgetc(f)) != EOF) out.push_back(static_cast<unsigned char>(c));
+        std::fclose(f);
+    }
+    return out;
+}
+
+static void Save(const b3ui::Canvas& c, const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    std::fprintf(f, "P6\n%d %d\n255\n", c.width, c.height);
+    for (const uint32_t p : c.pixels) {
+        std::fputc(p & 255, f); std::fputc((p >> 8) & 255, f); std::fputc((p >> 16) & 255, f);
+    }
+    std::fclose(f);
+}
+
+int main(int, char** argv) {
+    const std::string assets = argv[1], out = argv[2];
+    using namespace b3ui;
+    const auto smallData = Read(assets + "/font_small.bin"), bigData = Read(assets + "/font_big.bin");
+    Font small, big;
+    CHECK(small.load(smallData.data(), smallData.size()));
+    CHECK(big.load(bigData.data(), bigData.size()));
+    Canvas menu, splash;
+    const auto menuData = Read(assets + "/menu1.jpg"), splashData = Read(assets + "/splash.jpg");
+    CHECK(LoadJpeg(menu, menuData.data(), menuData.size()) && menu.width == kWidth && menu.height == kHeight);
+    CHECK(LoadJpeg(splash, splashData.data(), splashData.size()) && splash.width == kWidth);
+    const unsigned char junk[] = {0xFF, 0xD8, 1, 2, 3};
+    Canvas bad;
+    CHECK(!LoadJpeg(bad, junk, sizeof(junk)) && !LoadJpeg(bad, junk, 0));
+
+    Canvas c = menu;
+    SettingsScreen(c, small, big,
+                   {{"Penghitung FPS", "Hidup"}, {"Resolusi", "Otomatis"}, {"Kamera kiri-kanan", "Normal"},
+                    {"Kamera atas-bawah", "Normal"}, {"Musik menu", "Hidup"}, {"Kembali", ""}},
+                   1, "Otomatis: resolusi turun sedikit saat GPU yang membatasi fps.");
+    Save(c, out + "/settings.ppm");
+    c = menu;
+    UpdateScreen(c, small, big, "Versi baru tersedia: v0.2.0 (terpasang v0.1.0), 75 MB.\nPasang sekarang?", -1,
+                 "A: pasang    B: nanti saja");
+    Save(c, out + "/update.ppm");
+    c = menu;
+    UpdateScreen(c, small, big, "Mengunduh v0.2.0... Jangan matikan Switch.", 437, "B: kembali");
+    Save(c, out + "/download.ppm");
+    c = splash;
+    LoadStrip(c, small, kLoadX, kLoadY, 640, "Memuat...");
+    Save(c, out + "/splash.ppm");
+    // text far outside the picture, a word wider than the panel
+    Text(c, big, -5000, -5000, "x", kInk);
+    Text(c, big, 5000, 5000, "x", kInk);
+    CHECK(Wrap(small, std::string(400, 'W'), 300).size() > 5);
+
+    const std::string body = R"({"url":"u","tag_name":"v0.2.0","draft":false,"n":null,"author":{"login":"a"},
+      "assets":[{"name":"notes.txt","url":"no","size":1},
+        {"name":"basara3-nx.nro","url":"https://api.github.com/assets/7","size":78272709,"digest":"sha256:abc"}],
+      "body":"line\nnext \u00e9 \"quoted\""})";
+    b3release::Release r;
+    CHECK(b3release::Read(body, r));
+    CHECK(r.tag == "v0.2.0" && r.assetName == "basara3-nx.nro" && r.size == 78272709 && r.sha256 == "abc");
+    CHECK(r.assetUrl == "https://api.github.com/assets/7");
+    CHECK(!b3release::Read("{\"message\":\"Not Found\"}", r));
+    CHECK(!b3release::Read("<html>", r));
+    CHECK(!b3release::Read(body.substr(0, body.size() / 2), r));
+    CHECK(!b3release::Read(std::string(100000, '['), r));
+    CHECK(b3release::Newer("v0.2.0", "0.1.0") && b3release::Newer("v0.1.10", "0.1.9"));
+    CHECK(b3release::Newer("v1.0", "0.9.9") && b3release::Newer("v0.1.0.1", "0.1.0"));
+    CHECK(!b3release::Newer("v0.1.0", "0.1.0") && !b3release::Newer("v0.0.9", "0.1.0"));
+    const std::string ini = "\xEF\xBB\xBF# komentar\r\ntoken = github_pat_AB_12 \r\nrepo=\"a/b\"\r\n";
+    CHECK(b3release::Setting(ini, "token") == "github_pat_AB_12");
+    CHECK(b3release::Setting(ini, "repo") == "a/b");
+    CHECK(b3release::Setting("token =\n", "token").empty() && b3release::Setting(ini, "tok").empty());
+    std::printf(failures ? "%d GAGAL\n" : "semua lolos\n", failures);
+    return failures != 0;
+}

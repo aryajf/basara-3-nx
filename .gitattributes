@@ -1,0 +1,4 @@
+# dibaca oleh bash/patch di WSL: akhir baris harus tetap LF
+*.sh text eol=lf
+*.py text eol=lf
+*.patch -text

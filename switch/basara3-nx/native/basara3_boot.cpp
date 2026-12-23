@@ -6,7 +6,8 @@
 #include <iostream>
 #include <string>
 
-void Basara3PrepareNand();  // basara3_nand.cpp
+void Basara3PrepareNand();     // basara3_nand.cpp
+void Basara3CheckLeanMemory();  // basara3_lean.cpp
 
 // Called after the data sections are loaded and before any guest code runs.
 extern "C" void WiinxAfterDataSections() {
@@ -30,6 +31,7 @@ extern "C" void WiinxAfterDataSections() {
               << " running 0x" << Memory::Read32(0x80003140u) << ", MEM1 arena lo 0x"
               << Memory::Read32(0x8000310Cu) << std::dec << std::endl;
 
+    Basara3CheckLeanMemory();
     Basara3PrepareNand();
 }
 

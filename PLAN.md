@@ -72,7 +72,7 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Perbaiki macet/crash dari log uji (MMIO terblokir, DVD, thread, frame pacing).
 - [ ] Grafis: logo Capcom → menu (TEV/shader MT Framework, EFB copy, NW4R G3D).
 - [ ] Video Mobiclip (`.mo`) dan stream audio `.dspw`.
-- [ ] Menu port (statistik, keluar rapi, keybinding), diadaptasi dari basara-2-nx.
+- [ ] Menu di dalam game (statistik, keluar rapi, keybinding). Menu awal sudah ada (v0.1.0).
 
 **Gerbang:** title screen tampil benar dan input menu berfungsi.
 
@@ -89,7 +89,11 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Clock tidak diubah port lagi (permintaan pengguna: lewat sys-clk/Horizon-OC).
 - [x] Build 14: akses memori ramping, jendela pipa GX, `-O2` (patch 0011).
 - [x] Uji main di PC tanpa konsol (`tools/tests/pc-run/`): crash, macet, simpanan, kebocoran memori.
-- [ ] Uji 14 (build 14): fps gameplay, warna, simpan/muat, arah kamera.
+- [x] Uji 14 (build 14): jauh lebih lancar; pertempuran ramai masih drop di clock bawaan.
+- [x] Build 15: kode terjemahan diramping (`lean-shards.py`, patch 0012).
+- [x] v0.1.0: menu awal, splash + bar muat, update dari GitHub Releases, ikon, nama.
+- [ ] Uji 15 (v0.1.0): menu dan musik, splash, fps pertempuran, simpan/muat, Update game.
+- [ ] PGO (profil dari uji PC) kalau fps pertempuran masih kurang.
 - [ ] Native untuk fungsi panas di thread game berdasarkan profil uji 13 (`tools/analysis/pcprof.py`), sampai gameplay 60 fps.
 - [ ] Cabut profiler sementara di `basara3_perf.cpp`.
 

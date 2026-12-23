@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Rewrite the translator's shards to the leaner helpers of lean/guest_lean.h.
 
-    python3 tools/lean-shards.py ~/nx/basara3-nx/generated/build_shards/base_common [--jobs 6]
+    python3 tools/lean-shards.py <game>/generated/build_shards/base_common <game>/lean_orig [--jobs 6]
 
 Runs between the translation and the compile (tools/build-basara3.sh). The
-translator's own text is kept in lean_orig/ beside the shards, so a run always
-starts from it and running twice gives the same files; a shard whose result
-does not change is not touched (and not compiled again).
+translator's own text is kept in the second folder, so a run always starts from
+it and running twice gives the same files; a shard whose result does not change
+keeps its time stamp (and is not compiled again).
 
 What it does to a function (why: switch/basara3-nx/lean/guest_lean.h):
   - guest addresses `(rN + d)` become Lean::At{rN, d}, or Lean::OnStack{r1, d}
@@ -15,9 +15,15 @@ What it does to a function (why: switch/basara3-nx/lean/guest_lean.h):
   - FPRs that hold a single on every path are carried as floats beside the
     double (fN_s), found by a forward data-flow over the function's blocks;
   - psq_l/psq_st with GQR0 are pairs of floats;
-  - calls go through Lean::IndirectCall / Lean::DirectCall.
+  - calls go through Lean::IndirectCall / Lean::DirectCall;
+  - CR0 is three truths (c0.lt, .gt, .eq) instead of four bits of a word that
+    is put together at every compare and stored before every call and return.
+    No PowerPC function hands CR0 to another one; each function is checked for
+    it, and one that reads CR0 before setting it is named and left as it was.
 """
 import argparse
+import hashlib
+import json
 import multiprocessing
 import os
 import re
@@ -25,7 +31,8 @@ import sys
 
 SDA = {"r13": 0x808FA520, "r2": 0x808FC1C0}
 MAX_DISPLACEMENT = 32768
-MARK = "// lean-shards\n"
+with open(os.path.abspath(__file__), "rb") as _f:
+    MARK = "// lean-shards %s\n" % hashlib.sha256(_f.read()).hexdigest()[:16]
 
 FPR = r"(?:cached_)?f\d+"
 RE_FUNCTION = re.compile(r'^(?:extern "C" |static |inline )*[\w:<>]+ (?:MKW_\w+ )?(func_\w+)\(.*\)$')
@@ -33,6 +40,8 @@ RE_LABEL = re.compile(r"^(loc_\w+):")
 RE_GOTO = re.compile(r"\bgoto (loc_\w+);")
 RE_FASSIGN = re.compile(r"^(\s*)(" + FPR + r")\.d = (.*);$")
 RE_FKILL = re.compile(r"(?<![\w.>])(" + FPR + r")(?:\.\w+)* *=(?!=)")
+# the register itself, not its .d: assigned, or handed to a helper that sets it
+RE_FWHOLE = re.compile(r"(?<![\w.>])(" + FPR + r")(?![\w.])")
 RE_FUSE = re.compile(r"(?<![\w.>])(" + FPR + r")\.d\b(?! *=(?!=))")
 RE_ASSIGN = re.compile(r"^\s*(?:const )?(?:uint32_t )?(\w+) = (.*);$")
 RE_WRITTEN = re.compile(r"(?<![\w.>\]])([A-Za-z_]\w*) *(?:[-+*/&|^]|<<|>>)?=(?!=)")
@@ -49,6 +58,17 @@ RE_RANGE = re.compile(r"MemoryInline::ResolveRangeHost\(")
 RE_PSQ = re.compile(r"PPC_Psq(L|St)(Stack|Gqr)?Inline<([01])u, 0u>\(ctx, ")
 RE_INDIRECT = re.compile(r"\bInvokeIndirectCpu\(")
 RE_DIRECT = re.compile(r"\bInvokeDirectCpu<")
+
+
+RE_CR = re.compile(r"(?<![\w.>])cr\b")
+RE_CR_COMPARE = re.compile(r"\bSetCR(Float)?Resident\(cr, (?:xer, )?0, ")
+RE_CR_TEST = re.compile(r"\(\(cr & 0x([0-9A-F]{8})u\) ([!=]=) 0\)")
+RE_CR_LOGICAL = re.compile(r"^(\s*)cr = PpcCrLogicalResident\(cr, static_cast<uint32_t>\((\d+)\), static_cast<uint32_t>"
+                           r"\((\d+)\), static_cast<uint32_t>\((\d+)\), static_cast<uint32_t>\((\d+)\)\);$")
+RE_CR_COPY = re.compile(r"^(\s*\w+ = )cr;$")
+RE_CALL = re.compile(r"\b(?:Lean::(?:Direct|Indirect)Call|Invoke\w+|MKW_\w+)\b|\bfunc_\w+\(")
+CR0 = {0x80000000: "lt", 0x40000000: "gt", 0x20000000: "eq"}
+CR0_BITS = {0: "lt", 1: "gt", 2: "eq"}
 
 
 def closing(text, start):
@@ -123,7 +143,7 @@ class Function:
 
     def step(self, line, known):
         """The set after one line."""
-        if "f" not in line or "=" not in line:
+        if "f" not in line or not known and not RE_FASSIGN.match(line):
             return known
         m = RE_FASSIGN.match(line)
         if m:
@@ -132,7 +152,7 @@ class Function:
                 return known | {reg} if single else known - {reg}
             # (inside an `if`: only what holds on both ways round it)
             return known if single and reg in known else known - {reg}
-        killed = set(RE_FKILL.findall(line))
+        killed = set(RE_FKILL.findall(line)) | set(RE_FWHOLE.findall(line))
         return known - killed if killed else known
 
     def solve(self):
@@ -358,19 +378,133 @@ class Function:
         return out
 
 
-def convert(text):
+def condition(lines, reads_cr0):
+    """CR0 as Lean::Condition c0 (the docstring above); names of functions that read a CR0 they never set go to reads_cr0."""
+    if not any(line == "    uint32_t cr = ctx->cr;\n" for line in lines):
+        return lines
+    out, others, uses = [], False, False
+    events = []  # per line: what happens to CR0: "set", "read", "call"
+    for raw in lines:
+        line, event = raw.rstrip("\n"), []
+        if RE_CALL.search(line) and "GuestSafePoint" not in line and not line.startswith(("extern", "static", "inline")):
+            event.append("call")
+        if RE_CR.search(line):
+            stripped = line.strip()
+            if stripped in ("uint32_t cr = ctx->cr;", "ctx->cr = cr;", "cr = ctx->cr;"):
+                pass
+            elif RE_CR_LOGICAL.match(line):
+                m = RE_CR_LOGICAL.match(line)
+                op, bt, ba, bb = (int(g) for g in m.groups()[1:])
+                if bt in CR0_BITS and ba in CR0_BITS and bb in CR0_BITS:
+                    event += ["read", "set"]
+                    line = "%sc0.%s = Lean::CrLogical<%d>(c0.%s, c0.%s);" % (
+                        m.group(1), CR0_BITS[bt], op, CR0_BITS[ba], CR0_BITS[bb])
+                elif min(bt, ba, bb) >= 4:
+                    others = True
+                else:
+                    return lines
+            elif RE_CR_COPY.match(line):
+                event.append("read")
+                line = RE_CR_COPY.sub(r"\1Lean::Pack(cr, xer, c0);", line)
+                if "xer" not in "".join(lines[:200]) and not any("uint32_t xer" in l for l in lines):
+                    return lines
+            else:
+                bad = False
+
+                def test(m):
+                    nonlocal bad
+                    mask = int(m.group(1), 16)
+                    if mask in CR0:
+                        if "read" not in event:
+                            event.append("read")
+                        return "(%sc0.%s)" % ("" if m.group(2) == "!=" else "!", CR0[mask])
+                    bad = bad or mask >= 0x10000000
+                    return m.group(0).replace("cr ", "c_r ")
+
+                line = RE_CR_TEST.sub(test, line)
+                if RE_CR_COMPARE.search(line):
+                    event.append("set")
+                    line = RE_CR_COMPARE.sub(lambda m: "Lean::Compare%s(c0, " % (m.group(1) or ""), line)
+                if bad or RE_CR.search(line):
+                    if re.match(r"^\s*SetCR(?:Float)?Resident\(cr, (?:xer, )?[1-7], ", line) and len(RE_CR.findall(line)) == 1:
+                        others = True
+                    else:
+                        return lines
+                line = line.replace("c_r ", "cr ")
+        uses = uses or bool(event) and event != ["call"]
+        events.append(event)
+        out.append(line + "\n")
+    if uses and unset_reads(out, events):
+        reads_cr0.append(re.search(r"func_\w+", lines[0]).group(0))
+        return lines
+    if not others:
+        # the word itself never changes here: what other fields hold is where it was
+        out = [l for l in out if l.strip() not in ("ctx->cr = cr;", "cr = ctx->cr;")]
+    if uses:
+        i = out.index("    uint32_t cr = ctx->cr;\n")
+        out.insert(i + 1, "    Lean::Condition c0;\n")
+    return out
+
+
+def unset_reads(lines, events):
+    """Can a read of CR0 be reached from the entry, or from a call, with no compare in between?"""
+    blocks, name, body = [], None, []
+    for line, event in zip(lines, events):
+        m = RE_LABEL.match(line)
+        if m:
+            blocks.append((name, body))
+            name, body = m.group(1), []
+        else:
+            body.append((line, event))
+    blocks.append((name, body))
+    index = {b[0]: i for i, b in enumerate(blocks) if b[0]}
+    entry = [None] * len(blocks)  # None: not reached; else whether CR0 may be unset
+    entry[0] = True
+    work = [0]
+    while work:
+        i = work.pop()
+        unset, falls = entry[i], True
+
+        def reach(j, state):
+            if entry[j] is None or state and not entry[j]:
+                entry[j] = state
+                work.append(j)
+
+        for line, event in blocks[i][1]:
+            for e in event:
+                if e == "read" and unset:
+                    return True
+                if e == "set":
+                    unset = False
+                elif e == "call":
+                    unset = True
+            for target in RE_GOTO.findall(line):
+                if target in index:
+                    reach(index[target], unset)
+            if line.strip():
+                if line.startswith("    goto ") or line.startswith("    return"):
+                    falls = False
+                elif line.strip() not in "{}":
+                    falls = True
+        if falls and i + 1 < len(blocks):
+            reach(i + 1, unset)
+    return False
+
+
+def convert(text, reads_cr0=None):
+    reads_cr0 = [] if reads_cr0 is None else reads_cr0
     out, body, inside = [], [], False
     included = False
     for line in text.splitlines(keepends=True):
         if inside:
             body.append(line)
             if line.startswith("}") and len(body) > 2 and depth_closed(body):
-                out.extend(Function(body).rewrite())
+                out.extend(condition(Function(body).rewrite(), reads_cr0))
                 body, inside = [], False
             continue
         if not included and line.startswith('#include "abi_bridge.h"'):
             out.append(line)
-            out.append('#include "guest_lean.h"\n')
+            out.append('#include "lean/guest_lean.h"\n')
             included = True
             continue
         if RE_FUNCTION.match(line.rstrip("\n")):
@@ -398,44 +532,68 @@ def depth_closed(body):
 
 
 def run(job):
-    path, keep = job
+    path, keep, before = job
+    name = os.path.basename(path)
     with open(path, encoding="utf-8") as f:
-        text = f.read()
-    original = os.path.join(keep, os.path.basename(path))
-    if text.startswith(MARK):
+        first = f.readline()
+        if first == MARK and before and before[1] == os.stat(path).st_mtime_ns:
+            return name, before, 0, []
+        text = first + f.read()
+    original = os.path.join(keep, name)
+    if text.startswith("// lean-shards "):  # (an older version of this script)
         with open(original, encoding="utf-8") as f:
             source = f.read()
     else:
         source = text
         with open(original, "w", encoding="utf-8") as f:
             f.write(source)
-    new = convert(source)
+    reads_cr0 = []
+    new = convert(source, reads_cr0)
+    # (the first line says which script made it: no reason to compile again)
+    digest = hashlib.sha256(new[len(MARK):].encode()).hexdigest()
     if new != text:
         with open(path, "w", encoding="utf-8") as f:
             f.write(new)
-        return 1
-    return 0
+    if before and before[0] == digest:
+        os.utime(path, ns=(before[1], before[1]))
+        return name, before, 0, reads_cr0
+    return name, [digest, os.stat(path).st_mtime_ns], 1, reads_cr0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("shards")
+    parser.add_argument("originals", nargs="?")
     parser.add_argument("--jobs", type=int, default=6)
-    parser.add_argument("--stdout", help="one shard file: print its converted text and change nothing")
+    parser.add_argument("--stdout", action="store_true", help="print one shard file converted, change nothing")
     args = parser.parse_args()
     if args.stdout:
-        with open(args.stdout, encoding="utf-8") as f:
+        with open(args.shards, encoding="utf-8") as f:
             sys.stdout.write(convert(f.read()))
         return
-    keep = os.path.join(args.shards, "lean_orig")
+    keep = args.originals
     os.makedirs(keep, exist_ok=True)
+    state_path = os.path.join(keep, "state.json")
+    state = {}
+    if os.path.exists(state_path):
+        with open(state_path) as f:
+            state = json.load(f)
     files = sorted(f for f in os.listdir(args.shards) if f.endswith(".cpp"))
     for name in os.listdir(keep):  # (shards are named after their content: drop what is gone)
-        if name not in files:
+        if name.endswith(".cpp") and name not in files:
             os.remove(os.path.join(keep, name))
+    jobs = [(os.path.join(args.shards, f), keep, state.get(f)) for f in files]
+    new_state, changed, named = {}, 0, []
     with multiprocessing.Pool(args.jobs) as pool:
-        changed = sum(pool.imap_unordered(run, [(os.path.join(args.shards, f), keep) for f in files]))
-    print("lean-shards: %d shards, %d rewritten" % (len(files), changed))
+        for name, entry, count, reads_cr0 in pool.imap_unordered(run, jobs):
+            new_state[name] = entry
+            changed += count
+            named += reads_cr0
+    with open(state_path, "w") as f:
+        json.dump(new_state, f, indent=0, sort_keys=True)
+    print("   lean-shards: %d shard, %d berubah" % (len(files), changed))
+    if named:
+        print("   CR0 dibaca tanpa diisi (dibiarkan apa adanya): %s" % " ".join(sorted(named)))
 
 
 if __name__ == "__main__":

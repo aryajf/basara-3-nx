@@ -21,6 +21,8 @@
 //    debugger's register restore, which never runs): psq_l/psq_st with it are
 //    plain pairs of floats.
 //  - Calls through a pointer reach translated code by one table probe.
+//  - CR0 is three truths the compiler sees through, not bits of a stored word:
+//    a compare and its branch are the host's compare and branch.
 #pragma once
 
 #include "abi_bridge.h"
@@ -242,6 +244,33 @@ LEAN_INLINE double Fmsubs(double a, double c, double b) {
 }
 LEAN_INLINE double Fnmadds(double a, double c, double b) { return -Fmadds(a, c, b); }
 LEAN_INLINE double Fnmsubs(double a, double c, double b) { return -Fmsubs(a, c, b); }
+
+// ---- CR0 ----
+
+struct Condition {
+    bool lt = false, gt = false, eq = false;
+};
+template <typename T>
+LEAN_INLINE void Compare(Condition& c, T a, T b) {
+    c.lt = a < b;
+    c.gt = a > b;
+    c.eq = a == b;
+}
+LEAN_INLINE void CompareFloat(Condition& c, double a, double b) {  // (unordered: none of them)
+    c.lt = __builtin_isless(a, b);
+    c.gt = __builtin_isgreater(a, b);
+    c.eq = a == b;
+}
+// The instruction's own number, as PpcCrLogicalResident takes it.
+template <uint32_t Op>
+LEAN_INLINE bool CrLogical(bool a, bool b) {
+    return PpcCrLogicalResident((a ? 0x80000000u : 0u) | (b ? 0x40000000u : 0u), Op, 0, 0, 1) >> 31;
+}
+// mfcr
+LEAN_INLINE uint32_t Pack(uint32_t cr, uint32_t xer, Condition c) {
+    const uint32_t so = c.lt || c.gt || c.eq ? xer >> 31 : 1u;
+    return (cr & 0x0FFFFFFFu) | (c.lt ? 0x80000000u : 0u) | (c.gt ? 0x40000000u : 0u) | (c.eq ? 0x20000000u : 0u) | so << 28;
+}
 
 // ---- Calls ----
 
