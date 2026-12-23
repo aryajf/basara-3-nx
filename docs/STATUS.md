@@ -545,3 +545,10 @@ Sesudah uji 14 (pertempuran ramai 17-37 fps di clock bawaan):
   pembuka tanpa tombol apa pun. `tools/tests/frontend/` lolos.
 - **Belum bisa diuji di PC:** unduhan update sungguhan (tidak ada jaringan di
   harness), tampilan splash di atas renderer, suara menu di Switch.
+
+Rilis `v0.1.0` terbit di repo (private), NRO 88.932.164 byte, SHA-256
+`01c97c09...eb72` (build = staging = GitHub), ELF `~/nx/basara3-nx/elf/v010.elf`.
+Uji ketahanan 15 menit di PC (menu, splash, pertempuran): tanpa crash, macet, atau
+galat GPU; di pertempuran waktu CPU thread game 75-93 ms/gambar, build 14 di
+adegan serupa 100-220 ms (angka qemu, hanya perbandingan). Pembaca jawaban update
+diuji dengan jawaban asli GitHub untuk rilis ini.
