@@ -104,8 +104,8 @@ Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
 - **Start game** menampilkan splash dengan bar muat sampai video pembuka. Layar
   tali Wii Remote di baliknya ditekan A secara otomatis.
 - Gambar dan musiknya dibuat saat build (`tools/make-assets.py`) dari
-  `main-menu.webp`, `main-menu.mp3`, `cover-art.webp` di root repo (tidak
-  di-commit). Tanpa file itu, game langsung mulai tanpa menu.
+  `main-menu.webp`, `main-menu.mp3`, `splashscreen.jpg` (splash) dan
+  `cover-art.webp` (ikon) di root repo (tidak di-commit). Tanpa file itu, game langsung mulai tanpa menu.
 
 ## Mengirim hasil uji
 

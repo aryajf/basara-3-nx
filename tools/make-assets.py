@@ -3,7 +3,7 @@
 
     python3 tools/make-assets.py <repo> <game build dir>
 
-Reads main-menu.webp, main-menu.mp3 and cover-art.webp (Capcom's art: never
+Reads main-menu.webp, main-menu.mp3, splashscreen.jpg and cover-art.webp (Capcom's art: never
 committed). Writes into <game>/assets/ the pictures the natives draw, into
 <game>/native/basara3_assets.cpp the table that links them into the NRO, and
 <repo>/switch/basara3-nx/icon.jpg. Without the pictures it writes an empty
@@ -31,9 +31,19 @@ BUTTONS = [  # (brush box, text-and-icon box)
     ((84, 404, 668, 501), (150, 416, 528, 492)),
     ((104, 505, 574, 607), (150, 522, 362, 584)),
 ]
+# the outline of the icon on "Start game"
+START_ICON = [(145, 189), (166, 210), (164, 219), (178, 221), (197, 240), (177, 260), (164, 254), (166, 269),
+              (145, 292), (123, 269), (124, 255), (111, 263), (92, 240), (111, 220), (125, 219), (124, 209)]
+LETTERS_X = 210  # where its lettering begins, right of the icon
 FONTS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
+SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif%s.ttf"
+SERIF_FONTS = {  # (the build PC's Georgia when it has it)
+    name: ["/mnt/c/Windows/Fonts/%s.ttf" % windows, SERIF % dejavu, FONTS[0]]
+    for name, windows, dejavu in (("plain", "georgia", ""), ("bold", "georgiab", "-Bold"),
+                                  ("italic", "georgiai", "-Italic"), ("bolditalic", "georgiaz", "-BoldItalic"))
+}
 HAND_FONTS = ["/mnt/c/Windows/Fonts/Inkfree.ttf"] + FONTS
 
 
@@ -61,27 +71,43 @@ def brush_to_grey(img, box, textbox):
     # the paint with its holes (the lettering) closed; a margin first, or the
     # filters fill up to the box's own edges and leave straight lines
     wide = ImageOps.expand(red, 24, 0).filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.MinFilter(19))
-    inside = wide.crop((24, 24, 24 + red.width, 24 + red.height)).load()
+    # (letters are looked for well inside the paint only: the pale pixels at
+    # its ragged edge are paper, and turning them dark drew dashes along it)
+    inside = wide.filter(ImageFilter.MinFilter(13)).crop((24, 24, 24 + red.width, 24 + red.height)).load()
     tx0, ty0, tx1, ty1 = textbox
     paper = paper_colour(img, box)
+    # the icon, a cross of four diamonds: unlit it is a dark glyph with light
+    # lines in it, like the other buttons' icons - not a dark box
+    scale = 4
+    icon = Image.new("L", ((x1 - x0) * scale, (y1 - y0) * scale), 0)
+    ImageDraw.Draw(icon).polygon(
+        [((ix - x0) * scale, (iy - y0) * scale) for ix, iy in START_ICON], fill=255)
+    icon = icon.resize((x1 - x0, y1 - y0), Image.LANCZOS).load()
     for y in range(y0, y1):
         for x in range(x0, x1):
             r, g, b = px[x, y]
-            redness = clamp01((r - max(g, b) - 8) / 60.0)
-            lum = (r * 3 + g * 6 + b) / 10.0
-            letter = inside[x - x0, y - y0] and tx0 <= x < tx1 and ty0 <= y < ty1
-            if letter and redness < 1.0 and lum > 90:
-                k = clamp01((lum - 90) / 90.0) * (1.0 - redness)
-            else:
-                k = 0.0
-            if redness <= 0 and k <= 0:
+            top = max(r, 1)
+            red = r - max(g, b) > 0.15 * top + 6
+            # how much of the pixel is paint: red paint has next to no green
+            a = clamp01((paper[1] - g) / (paper[1] - 25.0)) if red else 0.0
+            in_icon = icon[x - x0, y - y0] / 255.0
+            if in_icon > 0:
+                white = clamp01((g - 30) / 190.0)
+                ink = 30 + r * 0.17  # (the facets stay visible)
+                glyph = ink * (1 - white) + 232 * white
+                flat = [c * (1 - a) + (125 + r * 0.3) * a for c in (r, g, b)]
+                px[x, y] = tuple(int(v * (1 - in_icon) + glyph * in_icon) for v in flat)
                 continue
-            grey = 142 + min(lum, 110) * 0.5
-            if x < tx0 + 105 and letter:  # the diamond: an icon, so dark
-                grey = 45 + lum * 0.4
+            letter = inside[x - x0, y - y0] and max(tx0, LETTERS_X) <= x < tx1 and ty0 <= y < ty1
+            k = clamp01((g - 40) / 180.0) if letter and (r * 3 + g * 6 + b) / 10.0 > 90 else 0.0
+            if a <= 0 and k <= 0:
+                continue
+            # light grey with the stroke's own shading, as the unlit strokes are
+            grey = 78 + r * 0.66
             out = []
             for i, c in enumerate((r, g, b)):
-                v = c * (1 - redness) + (grey * 0.85 + paper[i] * 0.15) * redness
+                under = paper[i] if red else c
+                v = under * (1 - a) + (grey * 0.85 + paper[i] * 0.15) * a
                 out.append(int(v * (1 - k) + 36 * k))
             px[x, y] = tuple(out)
 
@@ -141,9 +167,138 @@ def version_line(img, version):
            stroke_width=1, stroke_fill=(28, 28, 30))
 
 
-def atlas(size):
+# ---------- the loading screen (the design: splashscreen-design.jpg)
+# The same numbers are in native/basara3_ui.inc: the strip that changes, the
+# bar's inside and where the percentage ends.
+STRIP = (72, 636, 72 + 1136, 636 + 48)
+BAR = (80, 649, 1196, 671)  # left tip, top, right tip, bottom
+GOLD = (222, 190, 134)
+CREAM = (246, 228, 192)
+NAVY = (12, 10, 38)
+TIP = ["Kumpulkan item dan tingkatkan karaktermu", "untuk menghadapi tantangan yang lebih sulit."]
+SS = 2  # everything is drawn this many times larger, then brought down
+
+
+def scaled(points):
+    return [(x * SS, y * SS) for x, y in points]
+
+
+def hexagon(box, inset=0):
+    x0, y0, x1, y1 = box
+    mid, half = (y0 + y1) / 2, (y1 - y0) / 2
+    return scaled([(x0 + inset * 1.4, mid), (x0 + half + inset * 0.5, y0 + inset), (x1 - half - inset * 0.5, y0 + inset),
+                   (x1 - inset * 1.4, mid), (x1 - half - inset * 0.5, y1 - inset), (x0 + half + inset * 0.5, y1 - inset)])
+
+
+def diamond(d, x, y, r, fill=None, outline=None, width=1):
+    d.polygon(scaled([(x - r, y), (x, y - r), (x + r, y), (x, y + r)]), fill=fill, outline=outline, width=width * SS)
+
+
+def sakura(layer, cx, cy, r, colour=(252, 240, 238), heart=(226, 182, 110)):
+    """Five notched petals round a golden middle."""
+    r *= SS
+    petal = Image.new("L", (int(r * 2), int(r * 2)), 0)
+    d = ImageDraw.Draw(petal)
+    # one petal, pointing up from the middle of the square, with its notch
+    d.ellipse((r - r * 0.36, r * 0.05, r + r * 0.36, r * 0.95), fill=255)
+    d.polygon([(r - r * 0.13, 0), (r, r * 0.27), (r + r * 0.13, 0)], fill=0)
+    d.polygon([(r - r * 0.24, r * 0.62), (r, r * 1.02), (r + r * 0.24, r * 0.62)], fill=255)
+    mask = Image.new("L", petal.size, 0)
+    for i in range(5):
+        mask.paste(255, (0, 0), petal.rotate(-72 * i, resample=Image.BICUBIC, center=(r, r)))
+    at = (int(cx * SS - r), int(cy * SS - r))
+    layer.paste(Image.new("RGBA", mask.size, colour + (255,)), at, mask)
+    d = ImageDraw.Draw(layer)
+    for scale, fill in ((0.24, heart), (0.11, (255, 232, 190))):
+        k = r * scale
+        d.ellipse((cx * SS - k, cy * SS - k, cx * SS + k, cy * SS + k), fill=fill + (255,))
+
+
+def words(layer, at, text, name, size, colour, anchor="ls"):
+    """Lettering with a soft dark shadow under it."""
+    f = font(SERIF_FONTS[name], size * SS)
+    xy = (at[0] * SS, at[1] * SS)
+    shadow = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).text((xy[0] + SS, xy[1] + 2 * SS), text, font=f, fill=(6, 4, 20, 230), anchor=anchor,
+                                stroke_width=SS, stroke_fill=(6, 4, 20, 230))
+    layer.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(2 * SS)))
+    ImageDraw.Draw(layer).text(xy, text, font=f, fill=colour + (255,), anchor=anchor)
+
+
+def shade():
+    """The picture darkens toward the bottom, most where the tip is."""
+    w, h = SCREEN
+    mask = Image.new("L", SCREEN, 0)
+    px = mask.load()
+    for y in range(h):
+        low = clamp01((y - 520) / 200.0) ** 1.3 * 175
+        for x in range(w):
+            near = clamp01(1.25 - ((x / 520.0) ** 2 + ((h - y) / 215.0) ** 2) ** 0.5) * 165
+            px[x, y] = int(255 - (255 - low) * (255 - near) / 255)
+    return mask
+
+
+def loading_screen(art):
+    """(the picture with an empty bar, the strip of it with the bar full)"""
+    art = art.copy()
+    art.paste(Image.new("RGB", SCREEN, NAVY), (0, 0), shade())
+    big = (SCREEN[0] * SS, SCREEN[1] * SS)
+    layer = Image.new("RGBA", big, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    x0, y0, x1, y1 = BAR
+    mid = (y0 + y1) / 2
+    # the tip
+    sakura(layer, 62, 551, 18)
+    words(layer, (88, 559), "Game Tips", "italic", 25, CREAM)
+    d.line(scaled([(86, 569), (398, 569)]), fill=GOLD + (230,), width=SS)
+    diamond(d, 403, 569, 4, outline=GOLD + (230,))
+    for i, line in enumerate(TIP):
+        words(layer, (88, 592 + 21 * i), line, "plain", 16, (244, 240, 248))
+    words(layer, (1232, 637), "Now Loading...", "bolditalic", 34, (255, 255, 255), anchor="rs")
+    # the bar: its bed, its gold edge, the ornament at its left, the flower at its right
+    d.polygon(hexagon(BAR), fill=(14, 11, 36, 218))
+    d.line(hexagon(BAR) + hexagon(BAR)[:1], fill=GOLD + (255,), width=3, joint="curve")
+    d.line(hexagon(BAR, 3) + hexagon(BAR, 3)[:1], fill=GOLD + (105,), width=SS // 2 or 1)
+    d.line(scaled([(x0 - 30, mid), (x0, mid)]), fill=GOLD + (235,), width=SS)
+    diamond(d, x0 - 17, mid, 8, fill=NAVY + (255,), outline=GOLD + (255,))
+    diamond(d, x0 - 17, mid, 3, fill=CREAM + (255,))
+    diamond(d, x0 - 32, mid, 3, fill=GOLD + (255,))
+    empty = layer.copy()
+    sakura(empty, x1 + 18, mid, 20)
+
+    # the same, full: pink from tip to tip, pale above and deep below
+    inside = Image.new("L", big, 0)
+    ImageDraw.Draw(inside).polygon(hexagon(BAR, 3), fill=255)
+    pink = Image.new("RGB", (1, (y1 - y0) * SS))
+    stops = [(0.0, (255, 214, 248)), (0.28, (248, 150, 232)), (0.62, (222, 88, 208)), (1.0, (176, 58, 178))]
+    for y in range(pink.height):
+        t = y / max(pink.height - 1, 1)
+        (a, ca), (b, cb) = next((p, q) for p, q in zip(stops, stops[1:]) if t <= q[0])
+        k = clamp01((t - a) / (b - a))
+        pink.putpixel((0, y), tuple(int(u + (v - u) * k) for u, v in zip(ca, cb)))
+    paint = Image.new("RGBA", big, (0, 0, 0, 0))
+    paint.paste(pink.resize((big[0], pink.height)), (0, y0 * SS))
+    petals = Image.new("RGBA", big, (0, 0, 0, 0))
+    for i in range(14):  # (a few petals in the pink)
+        sakura(petals, 130 + i * 79 + (i * 37) % 31, mid + ((i * 53) % 11) - 5, 5 + (i * 29) % 5,
+               (255, 235, 250), (255, 222, 245))
+    petals.putalpha(petals.getchannel("A").point(lambda v: v * 105 // 255))
+    paint.alpha_composite(petals)
+    full = layer.copy()
+    full.paste(paint, (0, 0), inside)
+    sakura(full, x1 + 18, mid, 20)
+
+    def over(drawn):
+        img = art.convert("RGBA")
+        img.alpha_composite(drawn.resize(SCREEN, Image.LANCZOS))
+        return img.convert("RGB")
+
+    return over(empty), over(full).crop(STRIP)
+
+
+def atlas(size, faces=FONTS):
     """ASCII 32..126 as alpha glyphs: header, 95 records, pixels."""
-    f = font(FONTS, size)
+    f = font(faces, size)
     ascent, descent = f.getmetrics()
     records, pixels = [], bytearray()
     for code in range(32, 127):
@@ -169,7 +324,8 @@ def main():
     out = os.path.join(game, "assets")
     os.makedirs(out, exist_ok=True)
     version = nro_version(repo)
-    menu_src, music_src, cover_src = (os.path.join(repo, n) for n in ("main-menu.webp", "main-menu.mp3", "cover-art.webp"))
+    menu_src, music_src, cover_src, splash_src = (
+        os.path.join(repo, n) for n in ("main-menu.webp", "main-menu.mp3", "cover-art.webp", "splashscreen.jpg"))
     blobs = {}
 
     def jpeg(name, img):
@@ -192,26 +348,42 @@ def main():
         path = os.path.join(out, "music.mp3")
         shutil.copyfile(music_src, path)
         blobs["music"] = path
+    if os.path.exists(splash_src) or os.path.exists(cover_src):
+        # the splash: splashscreen.jpg (the cover without one), cut to 16:9. A
+        # taller picture keeps more of its top - the head; the bar covers the feet.
+        own = os.path.exists(splash_src)
+        art = Image.open(splash_src if own else cover_src).convert("RGB")
+        w, h = art.size
+        cw, ch = (w, w * 9 // 16) if w * 9 <= h * 16 else (h * 16 // 9, h)
+        x, y = (w - cw) // 2, (h - ch) * (1 if own else 2) // 4
+        screen, full = loading_screen(art.crop((x, y, x + cw, y + ch)).resize(SCREEN, Image.LANCZOS))
+        blobs["splash"] = jpeg("splash.jpg", screen)
+        blobs["splashfill"] = jpeg("splashfill.jpg", full)
     if os.path.exists(cover_src):
         cover = Image.open(cover_src).convert("RGB")
         w, h = cover.size
-        # the splash: the whole picture, cut to 16:9 around its middle
-        cw, ch = (w, w * 9 // 16) if w * 9 <= h * 16 else (h * 16 // 9, h)
-        splash = cover.crop(((w - cw) // 2, (h - ch) // 2, (w - cw) // 2 + cw, (h - ch) // 2 + ch))
-        blobs["splash"] = jpeg("splash.jpg", splash.resize(SCREEN, Image.LANCZOS))
         side = min(w, h)
         icon = cover.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
         icon.resize((256, 256), Image.LANCZOS).save(
             os.path.join(repo, "switch/basara3-nx/icon.jpg"), "JPEG", quality=92, progressive=False)
-    for name, size in (("font_small", 24), ("font_big", 36)):
+    for name, size, faces in (("font_small", 24, FONTS), ("font_big", 36, FONTS),
+                              ("font_splash", 19, SERIF_FONTS["bold"])):
         path = os.path.join(out, name + ".bin")
-        open(path, "wb").write(atlas(size))
+        open(path, "wb").write(atlas(size, faces))
         blobs[name] = path
+
+    # shaders compiled in earlier runs (tools/merge-shader-packs.py), when there
+    seed = os.path.join(repo, "testing_logs", "seed-shaders.pack")
+    if os.path.exists(seed):
+        path = os.path.join(out, "seed.pack")
+        shutil.copyfile(seed, path)
+        blobs["seed"] = path
 
     # The table. The digest of each file is written into the source, so a changed
     # picture is compiled in again.
     lines = ["// Generated by tools/make-assets.py; not in the repository.", "#include <cstddef>", ""]
-    names = ["menu0", "menu1", "menu2", "menu3", "splash", "music", "font_small", "font_big"]
+    names = ["menu0", "menu1", "menu2", "menu3", "splash", "splashfill", "music", "font_small", "font_big",
+             "font_splash", "seed"]
     for name in names:
         path = blobs.get(name)
         if path:

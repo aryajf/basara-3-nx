@@ -44,6 +44,7 @@
 #include <string>
 #include <vector>
 
+static void SayGpuLeft();
 // --------------------------------------------------------------- helpers
 
 static uint64_t HostNs() {
@@ -272,6 +273,7 @@ EnterOn:
 static std::atomic<bool> g_quit{false};
 extern "C" [[noreturn]] void ProgramReturned(uint64_t rc) {
     Say("program selesai sendiri, rc=0x%lx", (unsigned long)rc);
+    SayGpuLeft();
     _exit(rc == 0 ? 0 : 5);
 }
 
@@ -796,12 +798,6 @@ static Result H_nvAddressSpaceUnmap(NvAddressSpace*, iova_t at) {
     pthread_mutex_unlock(&g_gpuLock);
     return 0;
 }
-static Result H_nvGpuChannelCreate(NvGpuChannel* c, NvAddressSpace*, NvChannelPriority) {
-    memset(c, 0, sizeof *c);
-    c->base.has_init = true;
-    c->fence.id = 7;
-    return 0;
-}
 // (g_gpuLock held) GPU address to ours; null when it is not mapped there
 static char* GpuAt(uint64_t at, uint64_t size) {
     auto it = g_gpuSpace.upper_bound(at);
@@ -813,6 +809,16 @@ static char* GpuAt(uint64_t at, uint64_t size) {
 static void GpuBad(const char* what, uint64_t a, uint64_t b) {
     static std::atomic<int> said{0};
     if (said.fetch_add(1) < 20) Say("RUSAK-GPU: %s: 0x%lx, %lu", what, (unsigned long)a, (unsigned long)b);
+}
+static std::atomic<int> g_channels{0};
+static Result H_nvGpuChannelCreate(NvGpuChannel* c, NvAddressSpace*, NvChannelPriority) {
+    // (run 17: a second device made in the middle of the game; the console
+    // froze there, and here nobody said a word)
+    if (g_channels.fetch_add(1) != 0) GpuBad("antrean GPU kedua dibuat selagi yang pertama dipakai", 0, uint64_t(g_channels));
+    memset(c, 0, sizeof *c);
+    c->base.has_init = true;
+    c->fence.id = 7;
+    return 0;
 }
 static std::atomic<uint64_t> g_draws;
 // What the GPU would write back when it gets there: at once here. Everything
@@ -851,6 +857,48 @@ static void GpuMethodLocked(uint32_t channel, uint32_t method, uint32_t value) {
     }
     __atomic_store_n(reinterpret_cast<uint32_t*>(to), payload, __ATOMIC_RELEASE);
 }
+// An indexed draw (deko3d's macro: primitive, count, instances, first index,
+// base vertex, base instance): its indices and every vertex they name must lie
+// in the buffers bound, and the buffers in memory mapped for the GPU.
+static std::atomic<uint64_t> g_indexed, g_indices;
+// memory the GPU still has at the end (the way out through `quit` ends the
+// process with everything mapped, v0.1.0 too: a number to compare, no fault)
+static void SayGpuLeft() {
+    pthread_mutex_lock(&g_gpuLock);
+    size_t n = g_gpuSpace.size();
+    uint64_t bytes = 0;
+    for (auto& [at, m] : g_gpuSpace) bytes += m.size;
+    pthread_mutex_unlock(&g_gpuLock);
+    if (n != 0) Say("memori GPU: %zu blok (%.1f MB) masih terpasang saat keluar", n, double(bytes) / 1e6);
+    else Say("memori GPU dilepas semua");
+}
+static void CheckIndexedLocked(const uint32_t* a) {
+    const uint32_t* m = g_method[0];
+    const uint64_t index = uint64_t(m[0x5F2] & 0xFF) << 32 | m[0x5F3];
+    const uint32_t wide = m[0x5F6];  // 0: bytes, 1: 16 bits, 2: 32 bits
+    const uint64_t vertex = uint64_t(m[0x701] & 0xFF) << 32 | m[0x702];
+    const uint64_t last = uint64_t(m[0x7C0] & 0xFF) << 32 | m[0x7C1];  // (its last byte)
+    const uint32_t stride = m[0x700] & 0xFFF, count = a[1];
+    g_indexed.fetch_add(1);
+    g_indices.fetch_add(count);
+    if (g_indexed == 1 && getenv("PCRUN_MACROS"))
+        Say("gambar pertama: %u %u %u %u %u %u, indeks 0x%lx jenis %u, vertex 0x%lx..0x%lx langkah %u", a[0], a[1], a[2], a[3], a[4], a[5],
+            (unsigned long)index, wide, (unsigned long)vertex, (unsigned long)last, stride);
+    if (wide != 2 || stride == 0) return;
+    const uint32_t* at = reinterpret_cast<const uint32_t*>(GpuAt(index + uint64_t(a[3]) * 4, uint64_t(count) * 4));
+    if (at == nullptr) {
+        GpuBad("indeks di luar memori GPU", index, count);
+        return;
+    }
+    if (last < vertex || GpuAt(vertex, last - vertex + 1) == nullptr) {
+        GpuBad("vertex di luar memori GPU", vertex, last);
+        return;
+    }
+    uint32_t highest = 0;
+    for (uint32_t i = 0; i < count; ++i) highest = std::max(highest, at[i]);
+    if (count != 0 && (uint64_t(highest) + a[4] + 1) * stride > last - vertex + 1)
+        GpuBad("indeks melewati buffer vertex", highest, (last - vertex + 1) / stride);
+}
 static Result H_nvGpuChannelAppendEntry(NvGpuChannel*, iova_t at, size_t words, u32, u32) {
     g_gpuEntries.fetch_add(1);
     g_gpuWords.fetch_add(words);
@@ -873,6 +921,20 @@ static Result H_nvGpuChannelAppendEntry(NvGpuChannel*, iova_t at, size_t words, 
             }
             for (uint32_t n = 0; n < count; ++n)
                 GpuMethodLocked(channel, kind == 1 ? method + n : kind == 5 ? method + (n != 0) : method, p[i + n]);
+            if (channel == 0 && method >= 0xE00) {
+                static uint32_t seen[128][8];
+                uint32_t& times = seen[(method - 0xE00) / 2 & 127][std::min(count, 7u)];
+                static const bool dump = getenv("PCRUN_MACROS") != nullptr;
+                if (dump && (times < 3 || times == 4000)) {
+                    const uint32_t* m = g_method[0];
+                    char text[200] = "";
+                    for (uint32_t n = 0; n < std::min(count, 7u); ++n) snprintf(text + strlen(text), 24, " %x", p[i + n]);
+                    Say("makro 0x%x jenis %u:%s | 5f2: %x %x %x %x %x | 700: %x %x %x %x | 7c0: %x %x", method, kind, text, m[0x5F2], m[0x5F3],
+                        m[0x5F4], m[0x5F5], m[0x5F6], m[0x700], m[0x701], m[0x702], m[0x703], m[0x7C0], m[0x7C1]);
+                }
+                ++times;
+                if (method == 0xE02 && count == 6) CheckIndexedLocked(p + i);  // (dkCmdBufDrawIndexed)
+            }
             i += count;
         }
     }
@@ -1215,9 +1277,9 @@ static void* StatusThread(void*) {
         sleep(10);
         const uint64_t s = g_shown, r = g_readBytes, w = g_gpuWords;
         const double ms = GameThreadMs();
-        Say("gambar %lu (+%lu, %.1f/dtk) | thread game %.1f ms/gambar | GPU +%.1f MB perintah, %lu draw | baca +%.1f MB, %lu berkas | suara %.0f dtk (%.0f%% bunyi) | "
+        Say("gambar %lu (+%lu, %.1f/dtk) | thread game %.1f ms/gambar | GPU +%.1f MB perintah, %lu draw (%lu indeks) | baca +%.1f MB, %lu berkas | suara %.0f dtk (%.0f%% bunyi) | "
             "RSS %lu MB",
-            (unsigned long)s, (unsigned long)(s - shown), double(s - shown) / 10.0, s != shown ? (ms - busy) / double(s - shown) : 0.0, double(w - words) * 4 / 1e6, (unsigned long)g_draws.exchange(0),
+            (unsigned long)s, (unsigned long)(s - shown), double(s - shown) / 10.0, s != shown ? (ms - busy) / double(s - shown) : 0.0, double(w - words) * 4 / 1e6, (unsigned long)(g_draws.exchange(0) + g_indexed.exchange(0)), (unsigned long)g_indices.exchange(0),
             double(r - reads) / 1e6, (unsigned long)g_opened.load(), double(g_audioSamples) / 48000.0,
             g_audioSamples ? 100.0 * double(g_audioLoud) / double(g_audioSamples) : 0.0,
             (unsigned long)(ResidentBytes() >> 20));

@@ -252,6 +252,14 @@ int CompareAll(int configs, unsigned seed) {
     for (int n = 0; n < configs; ++n) {
         const TevConfig config = RandomConfig();
         const std::string old = Exact(TevFragmentGlsl(config)), fast = TevFragmentGlsl(config, true);
+        // the references are uniforms: set-ups with one key have one source
+        TevConfig moved = config;
+        moved.alphaRef0 = static_cast<std::uint8_t>(config.alphaRef0 ^ 0x5A);
+        moved.alphaRef1 = static_cast<std::uint8_t>(config.alphaRef1 + 77);
+        if (TevConfigKey(moved, true) == TevConfigKey(config, true) && TevFragmentGlsl(moved, true) != fast) {
+            std::printf("set-up %d: one key, two fast sources\n", n);
+            return 1;
+        }
         if (old.empty() != fast.empty()) {
             std::printf("set-up %d: only one of the two was generated\n", n);
             ++different;
@@ -296,7 +304,7 @@ int CompareAll(int configs, unsigned seed) {
             TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
         }
         std::vector<std::uint8_t> block = RandomUniforms(true);
-        AppendFastTevUniforms(block);
+        AppendFastTevUniforms(block, config.alphaRef0, config.alphaRef1);
         BindBuffer(GL_UNIFORM_BUFFER, ubo);
         BufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(block.size()), block.data(), GL_STREAM_DRAW);
         BindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);

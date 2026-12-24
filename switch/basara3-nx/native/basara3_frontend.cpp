@@ -35,6 +35,9 @@ B3_ASSET(b3_menu1);
 B3_ASSET(b3_menu2);
 B3_ASSET(b3_menu3);
 B3_ASSET(b3_splash);
+B3_ASSET(b3_splashfill);
+B3_ASSET(b3_font_splash);
+B3_ASSET(b3_seed);
 B3_ASSET(b3_music);
 B3_ASSET(b3_font_small);
 B3_ASSET(b3_font_big);
@@ -52,6 +55,35 @@ using b3ui::Canvas;
 using b3ui::Font;
 
 uint64_t NowMs() { return armTicksToNs(armGetSystemTick()) / 1000000u; }
+
+constexpr int kFirstShown = 20;  // permille, on the splash before the boot moves
+
+// The menu's framebuffer stays up, with the splash in it, until the boot splash
+// (WiinxBootSplash) is ready to take the window: closed any earlier, the screen
+// was black for a moment between the two - a blink.
+Framebuffer g_menuFrame{};
+bool g_menuFrameUp = false;
+
+void CloseMenuFrame() {
+    if (g_menuFrameUp) {
+        framebufferClose(&g_menuFrame);
+        g_menuFrameUp = false;
+    }
+}
+
+// the splash with its bar at `permille`, whole, into `into`; false without the pictures
+bool DrawSplash(b3ui::Canvas& into, int permille) {
+    b3ui::Canvas full, strip;
+    b3ui::Font font;
+    if (!b3ui::LoadJpeg(into, b3_splash, B3_SIZE(b3_splash)) ||
+        !b3ui::LoadJpeg(full, b3_splashfill, B3_SIZE(b3_splashfill)) ||
+        !font.load(b3_font_splash, B3_SIZE(b3_font_splash)) ||
+        !b3ui::LoadStrip(strip, into, full, font, permille)) {
+        return false;
+    }
+    b3ui::Paste(into, strip, b3ui::kLoadX, b3ui::kLoadY);
+    return true;
+}
 
 // ---------- settings on the card
 
@@ -207,12 +239,13 @@ public:
                 return false;
             }
         }
-        if (R_FAILED(framebufferCreate(&frame_, nwindowGetDefault(), b3ui::kWidth, b3ui::kHeight,
+        if (R_FAILED(framebufferCreate(&g_menuFrame, nwindowGetDefault(), b3ui::kWidth, b3ui::kHeight,
                                        PIXEL_FORMAT_RGBA_8888, 2))) {
             return false;
         }
-        if (R_FAILED(framebufferMakeLinear(&frame_))) {
-            framebufferClose(&frame_);
+        g_menuFrameUp = true;
+        if (R_FAILED(framebufferMakeLinear(&g_menuFrame))) {
+            CloseMenuFrame();
             return false;
         }
         return true;
@@ -251,12 +284,13 @@ public:
             drawSplash();
         }
         music_.stop();
-        framebufferClose(&frame_);
+        if (leave != 0) {
+            CloseMenuFrame();  // (else: by the boot splash, when it takes over)
+        }
         return leave != 0;
     }
 
 private:
-    Framebuffer frame_{};
     PadState pad_{};
     Canvas art_[4], canvas_;
     Font small_, big_;
@@ -267,21 +301,19 @@ private:
 
     void show(const Canvas& picture) {
         u32 stride = 0;
-        auto* out = static_cast<unsigned char*>(framebufferBegin(&frame_, &stride));
+        auto* out = static_cast<unsigned char*>(framebufferBegin(&g_menuFrame, &stride));
         if (out != nullptr) {
             for (int y = 0; y < b3ui::kHeight; ++y) {
                 std::memcpy(out + static_cast<size_t>(y) * stride,
                             picture.pixels.data() + static_cast<size_t>(y) * b3ui::kWidth, b3ui::kWidth * 4);
             }
-            framebufferEnd(&frame_);
+            framebufferEnd(&g_menuFrame);
         }
     }
 
     // while the game's own start takes over
     void drawSplash() {
-        if (b3ui::LoadJpeg(canvas_, b3_splash, B3_SIZE(b3_splash)) && canvas_.width == b3ui::kWidth &&
-            canvas_.height == b3ui::kHeight) {
-            b3ui::LoadStrip(canvas_, small_, b3ui::kLoadX, b3ui::kLoadY, 20, "Memuat...");
+        if (DrawSplash(canvas_, kFirstShown)) {
             show(canvas_);
             show(canvas_);
         }
@@ -416,9 +448,9 @@ struct Splash {
     std::atomic<uint64_t> started{0}, strap{0}, done{0};
     std::atomic<bool> game{false};
     std::atomic<int> target{30};  // permille
-    int shown = 20;
+    int shown = kFirstShown;
     uint64_t last = 0;
-    Canvas picture, strip, boot;
+    Canvas picture, full, strip, boot;
     Font font;
     uint32_t stripVersion = 0;
     int stripShows = -1;
@@ -468,11 +500,6 @@ void FileOpened(const char* path) {
     }
 }
 
-std::string SplashLabel() {
-    const uint64_t strap = g_splash.strap.load();
-    return strap != 0 && !g_splash.game.load() && NowMs() - strap > 15000 ? "Tekan A" : "Memuat...";
-}
-
 }  // namespace
 
 extern "C" Result __real_fsFsOpenFile(FsFileSystem* fs, const char* path, u32 mode, FsFile* out);
@@ -482,6 +509,13 @@ extern "C" Result __wrap_fsFsOpenFile(FsFileSystem* fs, const char* path, u32 mo
 }
 
 // ---------- the toolkit's hooks
+
+// shaders compiled before this build was made (the toolkit reads them for what
+// the console's own cache does not have): fewer first-time stalls
+extern "C" const unsigned char* WiinxSeedShaderPack(size_t* size) {
+    *size = B3_SIZE(b3_seed);
+    return b3_seed;
+}
 
 extern "C" int WiinxBootMenu() {
     LoadSettings();
@@ -496,13 +530,19 @@ extern "C" int WiinxBootMenu() {
 }
 
 extern "C" const uint32_t* WiinxBootSplash(uint32_t* width, uint32_t* height) {
-    if (!b3ui::LoadJpeg(g_splash.picture, b3_splash, B3_SIZE(b3_splash)) ||
-        !g_splash.font.load(b3_font_small, B3_SIZE(b3_font_small))) {
+    const bool drawn =
+        b3ui::LoadJpeg(g_splash.picture, b3_splash, B3_SIZE(b3_splash)) &&
+        b3ui::LoadJpeg(g_splash.full, b3_splashfill, B3_SIZE(b3_splashfill)) &&
+        g_splash.font.load(b3_font_splash, B3_SIZE(b3_font_splash)) &&
+        b3ui::LoadStrip(g_splash.strip, g_splash.picture, g_splash.full, g_splash.font, kFirstShown);
+    if (drawn) {
+        g_splash.boot = g_splash.picture;
+        b3ui::Paste(g_splash.boot, g_splash.strip, b3ui::kLoadX, b3ui::kLoadY);
+    }
+    CloseMenuFrame();  // (only now: the toolkit draws this picture straight after)
+    if (!drawn) {
         return nullptr;
     }
-    g_splash.boot = g_splash.picture;
-    b3ui::LoadStrip(g_splash.boot, g_splash.font, b3ui::kLoadX, b3ui::kLoadY, 20, "Memuat...");
-    g_splash.strip.resize(b3ui::kLoadWidth, b3ui::kLoadHeight);
     g_splash.started.store(NowMs());
     g_splash.active.store(true);
     *width = static_cast<uint32_t>(g_splash.boot.width);
@@ -553,11 +593,9 @@ extern "C" uint32_t WiinxPortMenuOverlays(WiinxOverlayImage* images, uint32_t ma
         }
         g_splash.shown = std::min(g_splash.shown, 1000);
     }
-    const std::string label = SplashLabel();
-    const int shows = g_splash.shown * 2 + (label.size() < 8 ? 1 : 0);
-    if (shows != g_splash.stripShows) {
-        g_splash.stripShows = shows;
-        b3ui::LoadStrip(g_splash.strip, g_splash.font, 0, 0, g_splash.shown, label);
+    if (g_splash.shown != g_splash.stripShows) {
+        g_splash.stripShows = g_splash.shown;
+        b3ui::LoadStrip(g_splash.strip, g_splash.picture, g_splash.full, g_splash.font, g_splash.shown);
         ++g_splash.stripVersion;
     }
     images[0] = {g_splash.picture.pixels.data(), b3ui::kWidth, b3ui::kHeight, 1, 0, 0, 0, alpha};
@@ -567,7 +605,7 @@ extern "C" uint32_t WiinxPortMenuOverlays(WiinxOverlayImage* images, uint32_t ma
                  b3ui::kLoadHeight,
                  g_splash.stripVersion,
                  scale,
-                 static_cast<int32_t>((screenWidth - b3ui::kLoadWidth * scale / 100) / 2),
+                 static_cast<int32_t>(screenWidth * b3ui::kLoadX / b3ui::kWidth),
                  static_cast<int32_t>(screenHeight * b3ui::kLoadY / b3ui::kHeight),
                  alpha};
     return 2;
@@ -585,7 +623,7 @@ extern "C" uint64_t WiinxPortMenuRemap(int player, uint64_t held) {
     const uint64_t strap = g_splash.strap.load(std::memory_order_relaxed);
     if (player == 0 && strap != 0 && g_splash.active.load() && !g_splash.game.load() && g_splash.done.load() == 0) {
         const uint64_t since = NowMs() - strap;
-        if (since > 1500 && since < 15000 && since % 700 < 150) {
+        if (since > 1500 && since < 40000 && since % 700 < 150) {
             held |= HidNpadButton_A;
         }
     }
@@ -593,11 +631,12 @@ extern "C" uint64_t WiinxPortMenuRemap(int player, uint64_t held) {
 }
 
 // Whatever else might be asking behind the splash: a button takes it away once
-// the game has been waiting a long while.
+// the game has been waiting far longer than it ever does (the strap screen stays
+// 18 seconds by itself, run 15). Nothing on the splash asks for one.
 extern "C" bool WiinxPortMenuInput(uint64_t held) {
     if (held != 0 && g_splash.active.load() && g_splash.done.load() == 0) {
         const uint64_t strap = g_splash.strap.load(), now = NowMs();
-        if (now - g_splash.started.load() > 90000 || (strap != 0 && !g_splash.game.load() && now - strap > 18000)) {
+        if (now - g_splash.started.load() > 90000 || (strap != 0 && !g_splash.game.load() && now - strap > 45000)) {
             SplashDone("a button");
         }
     }

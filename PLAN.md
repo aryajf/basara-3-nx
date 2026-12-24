@@ -92,7 +92,13 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Uji 14 (build 14): jauh lebih lancar; pertempuran ramai masih drop di clock bawaan.
 - [x] Build 15: kode terjemahan diramping (`lean-shards.py`, patch 0012).
 - [x] v0.1.0: menu awal, splash + bar muat, update dari GitHub Releases, ikon, nama.
-- [ ] Uji 15 (v0.1.0): menu dan musik, splash, fps pertempuran, simpan/muat, Update game.
+- [x] Uji 15 (v0.1.0): menu, splash, update jalan; pertempuran 25-45 fps.
+- [x] Build 17: model tersimpan di memori GPU (patch 0013), boot.log di thread lain, splash baru.
+- [x] Uji 17: freeze di layar judul (perangkat GPU dibuat dua kali); diperbaiki di build 18.
+- [x] Uji 18: tidak freeze, pertempuran 37-58 fps di 1030 MHz; sendatan = kompilasi
+  shader; kedip splash di 2%, ikon Start game gelap.
+- [ ] Uji 19: sendatan hilang/berkurang (`shader compiled` di boot.log), splash baru
+  tanpa kedip, tombol Start game, gambar beracuan alpha (rumput, rambut) benar.
 - [ ] PGO (profil dari uji PC) kalau fps pertempuran masih kurang.
 - [ ] Native untuk fungsi panas di thread game berdasarkan profil uji 13 (`tools/analysis/pcprof.py`), sampai gameplay 60 fps.
 - [ ] Cabut profiler sementara di `basara3_perf.cpp`.

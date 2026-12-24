@@ -60,8 +60,21 @@ int main(int, char** argv) {
     c = menu;
     UpdateScreen(c, small, big, "Mengunduh v0.2.0... Jangan matikan Switch.", 437, "B: kembali");
     Save(c, out + "/download.ppm");
+    const auto fillData = Read(assets + "/splashfill.jpg"), serifData = Read(assets + "/font_splash.bin");
+    Canvas full, strip;
+    Font serif;
+    CHECK(LoadJpeg(full, fillData.data(), fillData.size()) && full.width == kLoadWidth && full.height == kLoadHeight);
+    CHECK(serif.load(serifData.data(), serifData.size()));
+    for (const int permille : {-5, 0, 20, 640, 999, 1000, 5000}) {  // (and past both ends)
+        CHECK(LoadStrip(strip, splash, full, serif, permille));
+    }
+    CHECK(!LoadStrip(strip, menu, menu, serif, 500));  // (a full bar of the wrong size)
+    CHECK(LoadStrip(strip, splash, full, serif, 720));
     c = splash;
-    LoadStrip(c, small, kLoadX, kLoadY, 640, "Memuat...");
+    Paste(c, strip, kLoadX, kLoadY);
+    Paste(c, strip, -20, kHeight - 10);  // (partly outside)
+    c = splash;
+    Paste(c, strip, kLoadX, kLoadY);
     Save(c, out + "/splash.ppm");
     // text far outside the picture, a word wider than the panel
     Text(c, big, -5000, -5000, "x", kInk);

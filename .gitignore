@@ -43,7 +43,7 @@ switch/basara3-nx/icon.jpg
 testing_logs/
 
 # Gambar splash (tools/make-splash.ps1)
-splashscreen.*
+splashscreen*
 switch/basara3-nx/splash.rgba
 __pycache__/
 

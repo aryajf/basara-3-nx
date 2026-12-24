@@ -221,16 +221,68 @@ inline void Bar(Canvas& c, int x, int y, int w, int h, int permille) {
     Frame(c, x, y, w, h, 2, kGold);
 }
 
-// the loading strip under the splash picture: opaque, kLoadWidth x kLoadHeight
-constexpr int kLoadWidth = 620, kLoadHeight = 46, kLoadX = (kWidth - kLoadWidth) / 2, kLoadY = 662;
+// The splash's loading bar. tools/make-assets.py draws the picture with the bar
+// empty and, apart, the strip of it around the bar with the bar full; what
+// changes is made from those two here (the same numbers are in that script).
+constexpr int kLoadX = 72, kLoadY = 636, kLoadWidth = 1136, kLoadHeight = 48;  // the strip, on the screen
+constexpr int kBarFrom = 83, kBarTo = 1193, kBarMiddle = 660, kPercentRight = 1168;
 
-inline void LoadStrip(Canvas& c, const Font& font, int x, int y, int permille, const std::string& label) {
-    Fill(c, x, y, kLoadWidth, kLoadHeight, Rgb(22, 16, 16));
-    Frame(c, x, y, kLoadWidth, kLoadHeight, 2, kGold);
-    Text(c, font, x + 16, y + (kLoadHeight - font.line) / 2, label, kWhite);
-    Bar(c, x + 170, y + 13, kLoadWidth - 260, 20, permille);
-    Text(c, font, x + kLoadWidth - 16, y + (kLoadHeight - font.line) / 2, std::to_string(permille / 10) + "%", kWhite,
-         Align::Right);
+// The strip for `permille`: the picture, the full bar up to there, a glint at
+// its end and the percentage. False (strip untouched) for pictures of another size.
+inline bool LoadStrip(Canvas& strip, const Canvas& splash, const Canvas& full, const Font& font, int permille) {
+    if (splash.width != kWidth || splash.height != kHeight || full.width != kLoadWidth || full.height != kLoadHeight) {
+        return false;
+    }
+    permille = permille < 0 ? 0 : permille > 1000 ? 1000 : permille;
+    const int end = kBarFrom + (kBarTo - kBarFrom) * permille / 1000 - kLoadX;  // (in the strip)
+    strip.resize(kLoadWidth, kLoadHeight);
+    for (int y = 0; y < kLoadHeight; ++y) {
+        uint32_t* into = strip.pixels.data() + static_cast<size_t>(y) * kLoadWidth;
+        std::memcpy(into, splash.pixels.data() + static_cast<size_t>(kLoadY + y) * kWidth + kLoadX, kLoadWidth * 4);
+        std::memcpy(into, full.pixels.data() + static_cast<size_t>(y) * kLoadWidth, static_cast<size_t>(end) * 4);
+    }
+    if (permille > 0 && permille < 1000) {
+        const int middle = kBarMiddle - kLoadY;
+        for (int dy = -20; dy <= 20; ++dy) {
+            for (int dx = -30; dx <= 30; ++dx) {
+                const int x = end + dx, y = middle + dy;
+                if (x < 0 || x >= kLoadWidth || y < 0 || y >= kLoadHeight) {
+                    continue;
+                }
+                // a round glow and a thin streak along the bar
+                int light = 0;
+                const int far = dx * dx * 2 + dy * dy;
+                if (far < 400) {
+                    light = 235 * (400 - far) / 400 * (400 - far) / 400;
+                }
+                if (dy >= -1 && dy <= 1) {
+                    const int streak = 200 - (dx < 0 ? -dx : dx) * 200 / 31;
+                    light = streak > light ? streak : light;
+                }
+                if (light > 0) {
+                    uint32_t& p = strip.pixels[static_cast<size_t>(y) * kLoadWidth + x];
+                    p = Mix(p, Rgb(255, 238, 252), static_cast<uint32_t>(light));
+                }
+            }
+        }
+    }
+    const std::string number = std::to_string(permille / 10) + "%";
+    const int x = kPercentRight - kLoadX, y = kBarMiddle - kLoadY - font.line / 2;
+    Text(strip, font, x + 1, y + 2, number, Rgb(20, 6, 30), Align::Right);
+    Text(strip, font, x, y, number, kWhite, Align::Right);
+    return true;
+}
+
+// `over` put into `c` at (left, top)
+inline void Paste(Canvas& c, const Canvas& over, int left, int top) {
+    for (int y = 0; y < over.height && top + y < c.height; ++y) {
+        for (int x = 0; x < over.width && left + x < c.width; ++x) {
+            if (left + x >= 0 && top + y >= 0) {
+                c.pixels[static_cast<size_t>(top + y) * c.width + left + x] =
+                    over.pixels[static_cast<size_t>(y) * over.width + x];
+            }
+        }
+    }
 }
 
 // a panel over a darkened menu; returns the y under its title

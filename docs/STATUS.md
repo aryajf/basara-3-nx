@@ -552,3 +552,117 @@ Uji ketahanan 15 menit di PC (menu, splash, pertempuran): tanpa crash, macet, at
 galat GPU; di pertempuran waktu CPU thread game 75-93 ms/gambar, build 14 di
 adegan serupa 100-220 ms (angka qemu, hanya perbandingan). Pembaca jawaban update
 diuji dengan jawaban asli GitHub untuk rilis ini.
+
+## Uji 15 (23 Desember 2026, v0.1.0): jalan, pertempuran masih drop
+
+- Tanpa crash. Menu, cek update (HTTP 200), dan splash jalan di Switch
+  (`[splash] done after 23929 ms`). Layar tali Wii Remote sendiri ±18 detik.
+- fps: menu 55-60; pertempuran 25-45, sebagian 15-23 (kompilasi shader pertama
+  kali oleh UAM; tersimpan di `cache/shaders.pack`, jadi hanya sekali).
+- Frame pertempuran: ±26.000 strip / 120.000 vertex. Per frame: draw pipe ±22 ms,
+  parser ±9 ms, thread game 16-26 ms (menunggu GXDrawDone 4-10 ms). GPU bukan
+  pembatas. Thread game: 67% kode terjemahan, 17% menunggu renderer.
+- Clock CPU run 15 tidak tercatat.
+
+## Build 17 (24 Desember 2026): model disimpan di memori GPU
+
+- **Kept runs** (patch 0013, `gx_kept.hpp`, opsi `0x400000`): run draw di display
+  list yang sama tiga frame berturut-turut disimpan sebagai vertex yang sudah
+  dikonversi + indeks di memori GPU. Setiap frame datanya dicek lagi (hash XXH3
+  per blok 1 KB); kalau berubah dipakai jalur biasa. Test `tools/tests/kept-runs/`
+  (±100 juta vertex, 0 salah; validasi dimatikan -> 53 dari 60 adegan gagal).
+- boot.log ditulis thread terpisah setelah menit pertama (commit kartu SD menahan
+  thread game setiap tombol ditekan).
+- `[perf] CPU ... MHz` di boot.log: clock yang terukur (hanya membaca).
+- Profiler sementara: paling banyak 3 x 10 detik, jeda 2 menit.
+- Splash memakai `splashscreen.jpg`; tulisan "Tekan A" dihapus.
+- PGO ditunda sampai hasil uji Switch.
+- Uji PC (`pc-run`, angka qemu, hanya perbandingan), per frame:
+  - adegan menu yang sama: thread render 10 -> 5 ms, thread gambar 9 -> 3 ms;
+  - pertempuran 16.000-24.000 strip (adegan tidak persis sama): thread gambar
+    17 -> 10-11 ms, parser 9 -> 6-7 ms, thread game menunggu renderer 9 -> 3 ms;
+  - adegan terberat (40.000 strip, 200.000 vertex): 92% vertex dari simpanan, 0
+    berubah, ±22 MB terpakai dari 96 MB. Sisanya pergantian state (±1.000 batch).
+- Uji ketahanan: dua run ±17 menit (±4,5 menit waktu game, jam diperlambat 4x), tanpa crash,
+  macet, atau galat GPU. **Belum bisa diuji di PC:** gambarnya, fps asli.
+
+## Uji 17 (24 Desember 2026, build 17): freeze lalu force close
+
+- Dua kali dibuka, dua kali berhenti di titik yang sama (37,7 dan 38,6 detik, layar
+  judul), tepat sesudah baris `[deko3d] device ready` **kedua**.
+- Sebab: kode kept runs memanggil `dk::initialize()` saat run pertama akan
+  digambar, padahal fungsi itu selalu membuat perangkat dan antrean GPU baru.
+  Perintah frame yang sedang berjalan tertinggal di antrean lama.
+- Uji PC tidak menangkapnya karena GPU tiruannya menerima perangkat kedua tanpa
+  protes; baris log gandanya ada tetapi terlewat.
+- Clock CPU terukur 1796 MHz (`[perf] CPU`, di awal boot). Belum ada data fps.
+
+## Build 18 (24 Desember 2026)
+
+- Memori kept runs (64 MB) diminta sekali saat renderer mulai dan dilepas saat
+  renderer ditutup; `dk::initialize()` yang dipanggil lagi tidak membuat perangkat
+  baru. Patch 0013 diperbarui.
+- Pengaman: kalau game mati dalam ±10 detik sesudah kept runs pertama digambar
+  (`logs/kept.trying` masih ada), fitur itu mati untuk build tersebut
+  (`logs/kept.off`, baris `[perf] kept models OFF`). Diuji di PC.
+- `tools/tests/pc-run`: antrean GPU kedua dilaporkan `RUSAK-GPU`; setiap gambar
+  berindeks diperiksa (buffer indeks dan vertex di memori GPU, indeks tidak
+  melewati buffer vertex). Build 17 gagal di uji ini, v0.1.0 dan build 18 lolos.
+- Uji battle di PC (2 run, 800 detik, jam diperlambat 4x, sampai ±45.000 strip per
+  frame): 0 `RUSAK`, tidak ada model yang berubah atau kehabisan memori.
+
+## Uji 18 (24 Desember 2026, build 18): jalan, tidak freeze, masih drop dan tersendat
+
+- Clock CPU terukur **1030 MHz** (bawaan Switch; di run 17 nilai awal 1796 MHz).
+  Port tidak mengubah clock; menaikkannya lewat sys-clk / Horizon-OC pilihan
+  pengguna.
+- Pertempuran ±37-58 fps (run 15: 25-45). Thread gambar tinggal 5-12 ms per frame,
+  render 6-14 ms, game menunggu GPU 0,3-0,6 ms: waktu frame sekarang ditentukan
+  thread game (17-28 ms), ±82% di antaranya kode terjemahan, tanpa satu titik
+  panas. Yang tersisa: PGO, atau clock CPU lebih tinggi.
+- Menu tertentu dibatasi GPU (tunggu 10-20 ms di 1280x720) dan penurunan resolusi
+  otomatis bereaksi lambat.
+- **Sendatan: 80 shader baru dikompilasi di tengah main** (±90 ms satu, di thread
+  gambar). 63 di antaranya fragment shader yang hanya berbeda pada acuan alpha
+  test, angka yang ditulis langsung ke sumber shader: 922 fragment shader di cache
+  ternyata hanya 83 bentuk.
+- Splash berkedip di 2%, dan ikon "Start game" saat tidak dipilih jadi kotak gelap.
+
+## Build 19 (24 Desember 2026)
+
+- Acuan alpha test shader cepat dibaca dari uniform (patch 0014), jadi nilai yang
+  berubah tidak lagi membuat shader baru. Shader tanpa alpha test sumbernya tidak
+  berubah, jadi cache lamanya tetap terpakai; yang memakai alpha test dikompilasi
+  sekali lagi.
+- Tiap kompilasi shader dicatat di `boot.log` (`shader compiled: ..., N ms`).
+- Resolusi otomatis turun sesudah dua blok lambat (tadinya tiga), dua langkah
+  sekaligus kalau tunggu GPU di atas 6 ms.
+- Splash baru dari `splashscreen.jpg` dengan desain `splashscreen-design.jpg`:
+  panel Game Tips, "Now Loading...", bar berbingkai emas berujung bunga, isi merah
+  muda dengan kilau, persentase di dalam bar.
+- Kedip: framebuffer menu baru ditutup saat gambar splash boot sudah siap, dan
+  framebuffer splash boot baru dilepas tepat sebelum swapchain renderer dibuat
+  (patch 0014).
+- Ikon dan kuas "Start game" saat tidak dipilih digambar seperti tombol lain
+  (`tools/make-assets.py`).
+- Tes PC: `tev-fast` (8 seed + UAM) dan `frontend` lolos; jalan sampai layar judul
+  tanpa `RUSAK`.
+
+## Build 20 (24 Desember 2026): PGO dan shader bawaan
+
+- Shard terjemahan dikompilasi dengan profil (72 berkas) dari permainan di PC
+  dengan build `--profile-build`. Untuk mengulang: build profil, mainkan di
+  `tools/tests/pc-run` sampai pertempuran, `profile <DIR>`, salin `.gcda` ke
+  `~/nx/basara3-nx/profile`, build biasa.
+- NRO membawa 1.077 shader yang sudah dikompilasi (dari Switch dan uji PC),
+  dipakai untuk yang tidak ada di `cache/shaders.pack`
+  (`tools/merge-shader-packs.py` -> `testing_logs/seed-shaders.pack`, tidak
+  di-commit).
+- Uji battle di PC (800 detik, jam diperlambat 4x): tanpa `RUSAK` atau macet,
+  tidak satu pun shader perlu dikompilasi. Pengaruh PGO pada fps baru bisa
+  diukur di Switch.
+
+Rilis: aset `basara3-nx.nro` di release `v0.1.0` (repo privat) diganti dengan
+build 20 (91.094.852 byte, sha256 7c26aaae...dc30c). Aset lama dicadangkan di
+`testing_logs/release-v0.1.0-old.nro`. Versinya tetap 0.1.0, jadi "Update game"
+tidak menawarkannya kepada pemain yang sudah di 0.1.0.
