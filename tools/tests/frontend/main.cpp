@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "basara3_quick.inc"
 #include "basara3_release.inc"
 #include "basara3_ui.inc"
 
@@ -32,6 +33,50 @@ static void Save(const b3ui::Canvas& c, const std::string& path) {
     std::fclose(f);
 }
 
+// the menu over the game: + and - together, and what the game sees of them
+static void QuickButtons() {
+    using namespace b3quick;
+    CHECK(Known(kHandheld, 0) == 720 && Known(kDocked, 900) == 900 && Known(kDocked, 480) == 1080);
+    CHECK(Step(kDocked, 1080, 1) == 900 && Step(kDocked, 1080, -1) == 540 && Step(kHandheld, 480, 1) == 720);
+    PairFilter f;
+    CHECK(f.apply(kPlus | kA, 1000) == kA && f.apply(kPlus, 1033) == 0);  // held back at first
+    CHECK(f.apply(kPlus, 1070) == kPlus && f.apply(kPlus, 5000) == kPlus && f.apply(0, 5016) == 0);
+    CHECK(f.apply(kMinus, 6000) == 0 && f.apply(0, 6033) == kMinus);  // a tap comes right after
+    CHECK(f.apply(0, 6066) == kMinus && f.apply(0, 6100) == 0);
+    CHECK(f.apply(kPlus, 7000) == 0 && f.apply(kPlus | kMinus | kB, 7033) == kB);  // together: never seen
+    CHECK(f.apply(kPlus, 7200) == 0 && f.apply(kPlus, 7400) == 0 && f.apply(0, 7416) == 0 && f.apply(0, 7450) == 0);
+    CHECK(f.apply(kPlus, 8000) == 0 && f.apply(kPlus, 8100) == kPlus);  // and as before afterwards
+    f.apply(0, 9000);
+
+    Menu m;
+    CHECK(!m.input(kPlus, true).closed && !m.open() && !m.holdsPads());
+    m.input(kBoth, false);
+    CHECK(!m.open());  // (behind the splash)
+    m.input(0, true);
+    m.input(kPlus, true);
+    m.input(kBoth, true);
+    CHECK(m.open() && m.holdsPads() && m.row() == Fps);
+    CHECK(!m.input(kBoth, true).closed && m.input(0, true).change == 0);
+    CHECK(m.input(kA, true).change == 1 && m.input(kA, true).change == 0);  // once a press
+    m.input(0, true);
+    m.input(1u << 13, true);  // up, round to the last
+    CHECK(m.row() == Close && m.input(kLeft, true).change == 0 && m.open());
+    m.input(0, true);
+    m.input(1u << 19, true);
+    m.input(0, true);
+    m.input(1u << 15, true);
+    CHECK(m.row() == Dynamic && m.input(1u << 16, true).change == -1);
+    m.input(0, true);
+    CHECK(m.input(kB, true).closed && !m.open() && m.holdsPads());  // the game does not see that B
+    m.input(kB | 1u << 20, true);
+    CHECK(m.holdsPads());
+    m.input(1u << 20, true);  // (a stick alone does not keep it)
+    CHECK(!m.holdsPads());
+    m.input(kBoth, true);
+    m.input(0, true);
+    CHECK(m.open() && m.input(kBoth, true).closed && !m.open());
+}
+
 int main(int, char** argv) {
     const std::string assets = argv[1], out = argv[2];
     using namespace b3ui;
@@ -49,10 +94,19 @@ int main(int, char** argv) {
 
     Canvas c = menu;
     SettingsScreen(c, small, big,
-                   {{"Penghitung FPS", "Hidup"}, {"Resolusi", "Otomatis"}, {"Kamera kiri-kanan", "Normal"},
-                    {"Kamera atas-bawah", "Normal"}, {"Musik menu", "Hidup"}, {"Kembali", ""}},
-                   1, "Otomatis: resolusi turun sedikit saat GPU yang membatasi fps.");
+                   {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
+                    {"Resolusi docked", "1080p"}, {"Kamera kiri-kanan", "Normal"}, {"Kamera atas-bawah", "Normal"},
+                    {"Musik menu", "Hidup"}, {"Kembali", ""}},
+                   1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
     Save(c, out + "/settings.ppm");
+    Canvas quick;
+    QuickScreen(quick, small, big,
+                {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
+                 {"Resolusi docked", "1080p"}, {"Tutup", ""}},
+                1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
+    CHECK(quick.width == kQuickWidth && quick.height == kQuickHeight);
+    Save(quick, out + "/quick.ppm");
+    QuickButtons();
     c = menu;
     UpdateScreen(c, small, big, "Versi baru tersedia: v0.2.0 (terpasang v0.1.0), 75 MB.\nPasang sekarang?", -1,
                  "A: pasang    B: nanti saja");

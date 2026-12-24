@@ -170,6 +170,10 @@ if [ "$translate" = 1 ]; then
     # dengan OutOfMemoryException di fase "canonical decode" (build 1, dua
     # kali), walau WSL masih punya ~7 GB. 5 GB cukup; watchdog wiinx-translate
     # tetap menghentikannya kalau RAM bebas WSL di bawah 600 MB.
+    # (NU1903: YamlDotNet 15.1.2 punya celah keamanan yang diumumkan; toolkit
+    # menjadikan peringatannya error. Di sini ia hanya membaca recomp.yml kita
+    # sendiri: tetap diperingatkan, build tidak berhenti)
+    export WarningsNotAsErrors=${WarningsNotAsErrors:-NU1903}
     HEAP_MB=${HEAP_MB:-5120} "$tools/wiinx-translate" "$game" --threads "$tthreads"
 else
     tmp=$(mktemp)

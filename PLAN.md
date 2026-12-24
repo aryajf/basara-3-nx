@@ -72,7 +72,8 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Perbaiki macet/crash dari log uji (MMIO terblokir, DVD, thread, frame pacing).
 - [ ] Grafis: logo Capcom → menu (TEV/shader MT Framework, EFB copy, NW4R G3D).
 - [ ] Video Mobiclip (`.mo`) dan stream audio `.dspw`.
-- [ ] Menu di dalam game (statistik, keluar rapi, keybinding). Menu awal sudah ada (v0.1.0).
+- [x] Menu di dalam game (+ dan − bersamaan): FPS, resolusi dinamis, resolusi handheld/docked (build 21).
+- [ ] Menu di dalam game: keluar rapi, keybinding.
 
 **Gerbang:** title screen tampil benar dan input menu berfungsi.
 
@@ -97,10 +98,8 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Uji 17: freeze di layar judul (perangkat GPU dibuat dua kali); diperbaiki di build 18.
 - [x] Uji 18: tidak freeze, pertempuran 37-58 fps di 1030 MHz; sendatan = kompilasi
   shader; kedip splash di 2%, ikon Start game gelap.
-- [ ] Uji 19: sendatan hilang/berkurang (`shader compiled` di boot.log), splash baru
-  tanpa kedip, tombol Start game, gambar beracuan alpha (rumput, rambut) benar.
-- [ ] PGO (profil dari uji PC) kalau fps pertempuran masih kurang.
-- [ ] Native untuk fungsi panas di thread game berdasarkan profil uji 13 (`tools/analysis/pcprof.py`), sampai gameplay 60 fps.
+- [x] Build 20: PGO dan shader bawaan. Uji 19: performa cukup, optimasi dihentikan (permintaan pengguna).
+- [ ] Uji 20 (build 21): adegan cerita tidak kabur, bar perwira muncul, menu + dan −.
 - [ ] Cabut profiler sementara di `basara3_perf.cpp`.
 
 ### Fase 6: Polish & distribusi

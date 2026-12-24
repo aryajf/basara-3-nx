@@ -1,6 +1,6 @@
 # Status port basara3-nx
 
-Terakhir diperbarui: 23 Desember 2026.
+Terakhir diperbarui: 24 Desember 2026.
 
 ## Ringkasan
 
@@ -666,3 +666,44 @@ Rilis: aset `basara3-nx.nro` di release `v0.1.0` (repo privat) diganti dengan
 build 20 (91.094.852 byte, sha256 7c26aaae...dc30c). Aset lama dicadangkan di
 `testing_logs/release-v0.1.0-old.nro`. Versinya tetap 0.1.0, jadi "Update game"
 tidak menawarkannya kepada pemain yang sudah di 0.1.0.
+
+## Uji 19 (24 Desember 2026, build 20): lancar, adegan kabur, bar musuh hilang
+
+Performa dinilai cukup oleh pengguna; optimasi dihentikan di sini. Dua masalah
+gambar (`testing_logs/run19/shots/`):
+
+- **Adegan cerita dengan mesin game tampak ganda/kabur.** Filter kedalaman bidang
+  (`0x807D0610`) menyusun satu gambar 160x112 dari dua salinan EFB: baris 0-79
+  dari satu area dan baris 76-111 dari area lain, langsung ke tengah tekstur yang
+  sama. Toolkit menganggap tiap salinan sebagai satu tekstur utuh dan meregangkan
+  potongan pertama ke seluruh tinggi (1,4x), jadi lapisan kaburnya bergeser.
+- **Bar di atas kepala perwira tidak pernah muncul** walaupun opsinya ON.
+
+## Build 21 (24 Desember 2026)
+
+- Salinan EFB sepotong-sepotong (patch 0015, opsi grafis `0x800000`): potongan
+  ditulis ke baris yang benar di tekstur yang sudah ada, tanpa shader baru.
+- **Bar perwira (patch 0016, bug penerjemah).** Game memberi dan menggambar bar
+  itu, tetapi jauh dari pertarungan: di `0x80057E9C` posisi X dan Y-nya hilang,
+  hanya Z yang benar. Penerjemah melacak register float mana yang berisi pasangan
+  (paired single), tetapi muatan lewat "range" (`IrResolvedLoad`,
+  `IrResolvedLoadPair`) tidak menghapus tanda itu, sehingga blok berikutnya
+  membaca nilai biasa sebagai pasangan. Uji penerjemah baru gagal tanpa patch dan
+  lolos dengannya. Tujuh uji penerjemah lain memang sudah gagal sebelumnya.
+  Terjemahan ulang mengubah 26 dari 34.277 fungsi. Bukti di PC: syarat bar
+  dipancing dengan `poke`, lalu rekaman GX menunjukkan bar tergambar di
+  (47465, 626, 62436), tepat di atas karakternya (47522, 405, 62444); sebelumnya
+  di (-100, 3, 62436).
+- `YamlDotNet` 15.1.2 di penerjemah kini ditandai punya celah keamanan (NU1903),
+  dan toolkit menjadikannya error. `build-basara3.sh` menurunkannya menjadi
+  peringatan: pustaka itu hanya membaca `recomp.yml` kita sendiri.
+- Menu di dalam game: **+ dan − bersamaan**. Isi: FPS, resolusi dinamis,
+  resolusi handheld (720/630/540/480), resolusi docked (1080/900/720/540).
+  Tersimpan di `settings.ini` (`resolution_handheld`, `resolution_docked`,
+  `dynamic_resolution`; `full_resolution` lama masih dibaca). + atau − sendiri
+  baru sampai ke game setelah 70 ms, supaya keduanya bisa dikenali.
+- Alat uji PC: `memory BERKAS`, `trace`, `poke PTR OFFSET WORD`.
+- Tes PC: `frontend`, `kept-runs`, `strip-path`, `tev-fast` lolos; menu dibuka di
+  layar judul, resolusi diganti ke 480 dan gambar langsung menjadi 856x480.
+- Uji pertarungan di PC (800 detik, jam diperlambat 4x), layar judul dan
+  `lean-shards` lolos tanpa `RUSAK`. Gambarnya sendiri baru bisa dinilai di Switch.

@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "basara3_frontend.inc"
+#include "basara3_quick.inc"
 #include "basara3_release.inc"
 #include "basara3_ui.inc"
 #include "switch_layout.h"
@@ -95,14 +96,21 @@ void LoadSettings() {
         std::fclose(f);
         text.assign(buffer, n);
     }
-    const auto read = [&](const char* name, bool& into) {
+    const auto read = [&](const char* name, auto& into) {
         const std::string value = b3release::Setting(text, name);
         if (!value.empty()) {
             into = value == "1";
         }
     };
     read("fps_counter", g_settings.fpsCounter);
-    read("full_resolution", g_settings.fullResolution);
+    if (b3release::Setting(text, "full_resolution") == "1") {  // (as build 20 and older wrote it)
+        g_settings.dynamicResolution = false;
+    }
+    read("dynamic_resolution", g_settings.dynamicResolution);
+    g_settings.handheldLines =
+        b3quick::Known(b3quick::kHandheld, std::atoi(b3release::Setting(text, "resolution_handheld").c_str()));
+    g_settings.dockedLines =
+        b3quick::Known(b3quick::kDocked, std::atoi(b3release::Setting(text, "resolution_docked").c_str()));
     read("camera_x_normal", g_settings.cameraXNormal);
     read("camera_y_normal", g_settings.cameraYNormal);
     read("menu_music", g_settings.music);
@@ -110,11 +118,45 @@ void LoadSettings() {
 
 void SaveSettings() {
     if (FILE* f = std::fopen(WIINX_GAME_PATH("settings.ini"), "wb")) {
-        std::fprintf(f, "fps_counter=%d\nfull_resolution=%d\ncamera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\n",
-                     g_settings.fpsCounter, g_settings.fullResolution, g_settings.cameraXNormal,
-                     g_settings.cameraYNormal, g_settings.music);
+        std::fprintf(f,
+                     "fps_counter=%d\ndynamic_resolution=%d\nresolution_handheld=%d\nresolution_docked=%d\n"
+                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\n",
+                     g_settings.fpsCounter.load(), g_settings.dynamicResolution.load(), g_settings.handheldLines.load(),
+                     g_settings.dockedLines.load(), g_settings.cameraXNormal, g_settings.cameraYNormal, g_settings.music);
         std::fclose(f);
         fsdevCommitDevice("sdmc");
+    }
+}
+
+// ---------- the four choices that the start menu and the menu over the game share
+
+std::vector<b3ui::Row> SharedRows() {
+    const auto onOff = [](bool v) { return std::string(v ? "Hidup" : "Mati"); };
+    return {{"Tampilkan FPS", onOff(g_settings.fpsCounter)},
+            {"Resolusi dinamis", onOff(g_settings.dynamicResolution)},
+            {"Resolusi handheld", std::to_string(g_settings.handheldLines) + "p"},
+            {"Resolusi docked", std::to_string(g_settings.dockedLines) + "p"}};
+}
+
+void ChangeShared(int item, int by) {
+    switch (item) {
+    case b3quick::Fps: g_settings.fpsCounter = !g_settings.fpsCounter; break;
+    case b3quick::Dynamic: g_settings.dynamicResolution = !g_settings.dynamicResolution; break;
+    // (from the highest down: right goes to the higher one)
+    case b3quick::Handheld:
+        g_settings.handheldLines = b3quick::Step(b3quick::kHandheld, g_settings.handheldLines, -by);
+        break;
+    case b3quick::Docked: g_settings.dockedLines = b3quick::Step(b3quick::kDocked, g_settings.dockedLines, -by); break;
+    default: break;
+    }
+}
+
+const char* NoteFor(int item) {
+    switch (item) {
+    case b3quick::Dynamic: return "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.";
+    case b3quick::Handheld: return "Dipakai saat Switch di tangan (layar 720p).";
+    case b3quick::Docked: return "Dipakai saat Switch di dock (TV 1080p).";
+    default: return nullptr;
     }
 }
 
@@ -360,14 +402,13 @@ private:
     }
 
     std::vector<b3ui::Row> rows() const {
-        const auto onOff = [](bool v) { return std::string(v ? "Hidup" : "Mati"); };
         const auto camera = [](bool v) { return std::string(v ? "Normal" : "Terbalik"); };
-        return {{"Penghitung FPS", onOff(g_settings.fpsCounter)},
-                {"Resolusi", g_settings.fullResolution ? "Penuh" : "Otomatis"},
-                {"Kamera kiri-kanan", camera(g_settings.cameraXNormal)},
-                {"Kamera atas-bawah", camera(g_settings.cameraYNormal)},
-                {"Musik menu", onOff(g_settings.music)},
-                {"Kembali", ""}};
+        std::vector<b3ui::Row> all = SharedRows();
+        all.push_back({"Kamera kiri-kanan", camera(g_settings.cameraXNormal)});
+        all.push_back({"Kamera atas-bawah", camera(g_settings.cameraYNormal)});
+        all.push_back({"Musik menu", g_settings.music ? "Hidup" : "Mati"});
+        all.push_back({"Kembali", ""});
+        return all;
     }
 
     void onSettings(u64 down) {
@@ -379,12 +420,14 @@ private:
             row_ = (row_ + 1) % count;
         }
         const bool change = down & (HidNpadButton_A | HidNpadButton_AnyLeft | HidNpadButton_AnyRight);
-        bool* values[] = {&g_settings.fpsCounter, &g_settings.fullResolution, &g_settings.cameraXNormal,
-                          &g_settings.cameraYNormal, &g_settings.music};
-        if (change && row_ < count - 1) {
-            *values[row_] = !*values[row_];
-            if (row_ == 4) {
-                g_settings.music ? music_.start() : music_.stop();
+        if (change && row_ < b3quick::Close) {
+            ChangeShared(row_, down & HidNpadButton_AnyLeft ? -1 : 1);
+        } else if (change && row_ < count - 1) {
+            bool* const values[] = {&g_settings.cameraXNormal, &g_settings.cameraYNormal, &g_settings.music};
+            bool& value = *values[row_ - b3quick::Close];
+            value = !value;
+            if (&value == &g_settings.music) {
+                value ? music_.start() : music_.stop();
             }
         }
         if ((down & HidNpadButton_B) || ((down & HidNpadButton_A) && row_ == count - 1)) {
@@ -427,9 +470,9 @@ private:
     void draw() {
         canvas_ = art_[item_];
         if (screen_ == Screen::Settings) {
+            const char* note = NoteFor(row_);
             b3ui::SettingsScreen(canvas_, small_, big_, rows(), row_,
-                                 row_ == 1 ? "Otomatis: resolusi turun sedikit saat GPU yang membatasi fps."
-                                           : "Clock Switch tidak diubah oleh game; atur lewat sys-clk kalau perlu.");
+                                 note != nullptr ? note : "Di dalam game: tekan + dan - bersamaan untuk menu ini.");
         } else if (screen_ == Screen::Update) {
             const b3::UpdateStatus status = b3::UpdateGet();
             const char* hint = status.phase == b3::UpdatePhase::Available   ? "A: pasang    B: nanti saja"
@@ -455,6 +498,21 @@ struct Splash {
     uint32_t stripVersion = 0;
     int stripShows = -1;
 } g_splash;
+
+// ---------- the menu over the running game, + and - together
+//
+// The buttons move it on the game's thread; its picture is drawn on the render
+// thread, again only when something in it changed.
+struct Quick {
+    b3quick::Menu menu;                  // (game thread)
+    b3quick::PairFilter pair[8];         // (game thread) a controller each
+    std::atomic<int> shownRow{-1};       // -1: not on the screen
+    Canvas canvas;                       // (render thread, as all below)
+    Font small, big;
+    bool fonts = false;
+    std::string drawn;
+    uint32_t version = 0;
+} g_quick;
 
 constexpr uint64_t kFadeHoldMs = 250, kFadeMs = 600;
 
@@ -562,9 +620,49 @@ struct WiinxOverlayImage {
     uint32_t alpha;
 };
 
+static uint32_t QuickOverlay(WiinxOverlayImage* images, uint32_t max, uint32_t screenWidth, uint32_t screenHeight) {
+    constexpr uint32_t kSlot = 2;  // (0 and 1 are the splash's: the toolkit keeps a texture for each)
+    const int row = g_quick.shownRow.load(std::memory_order_relaxed);
+    if (row < 0 || max <= kSlot) {
+        return 0;
+    }
+    if (!g_quick.fonts) {
+        g_quick.fonts = g_quick.small.load(b3_font_small, B3_SIZE(b3_font_small)) &&
+                        g_quick.big.load(b3_font_big, B3_SIZE(b3_font_big));
+    }
+    std::vector<b3ui::Row> rows = SharedRows();
+    rows.push_back({"Tutup", ""});
+    std::string state = std::to_string(row);
+    for (const b3ui::Row& each : rows) {
+        state += ":" + each.value;
+    }
+    if (state != g_quick.drawn) {
+        const char* note = NoteFor(row);
+        b3ui::QuickScreen(g_quick.canvas, g_quick.small, g_quick.big, rows, row,
+                          note != nullptr ? note : "Game tetap berjalan di belakang menu ini.");
+        g_quick.drawn = state;
+        ++g_quick.version;
+    }
+    const uint32_t scale = std::max<uint32_t>(100, screenWidth * 100 / b3ui::kWidth);
+    const int32_t width = b3ui::kQuickWidth * scale / 100, height = b3ui::kQuickHeight * scale / 100;
+    images[0] = images[1] = WiinxOverlayImage{};
+    images[kSlot] = {g_quick.canvas.pixels.data(),
+                     b3ui::kQuickWidth,
+                     b3ui::kQuickHeight,
+                     g_quick.version,
+                     scale,
+                     (static_cast<int32_t>(screenWidth) - width) / 2,
+                     (static_cast<int32_t>(screenHeight) - height) / 2,
+                     235};
+    return kSlot + 1;
+}
+
 extern "C" uint32_t WiinxPortMenuOverlays(WiinxOverlayImage* images, uint32_t max, uint32_t screenWidth,
                                           uint32_t screenHeight) {
-    if (!g_splash.active.load() || max < 2) {
+    if (!g_splash.active.load()) {
+        return QuickOverlay(images, max, screenWidth, screenHeight);
+    }
+    if (max < 2) {
         return 0;
     }
     const uint64_t now = NowMs(), started = g_splash.started.load(), done = g_splash.done.load();
@@ -627,6 +725,9 @@ extern "C" uint64_t WiinxPortMenuRemap(int player, uint64_t held) {
             held |= HidNpadButton_A;
         }
     }
+    if (player >= 0 && player < 8) {
+        held = g_quick.pair[player].apply(held, NowMs());
+    }
     return held;
 }
 
@@ -640,7 +741,15 @@ extern "C" bool WiinxPortMenuInput(uint64_t held) {
             SplashDone("a button");
         }
     }
-    return false;  // the game always sees the pads
+    const b3quick::Turn turn = g_quick.menu.input(held, !g_splash.active.load());
+    if (turn.change != 0) {
+        ChangeShared(g_quick.menu.row(), turn.change);
+    }
+    g_quick.shownRow.store(g_quick.menu.open() ? g_quick.menu.row() : -1, std::memory_order_relaxed);
+    if (turn.closed) {
+        SaveSettings();
+    }
+    return g_quick.menu.holdsPads();
 }
 
 #endif

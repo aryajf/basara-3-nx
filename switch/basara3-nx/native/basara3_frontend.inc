@@ -1,17 +1,21 @@
 // What the port's own screens share: the player's settings, and the updater.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
 namespace b3 {
 
-// sdmc:/switch/basara3-nx/settings.ini, written by the Settings screen.
+// sdmc:/switch/basara3-nx/settings.ini, written by the Settings screen and by the
+// menu over the running game (+ and - together) - there on the game's thread, read
+// on the render thread.
 // "Normal" cameras are what the player asked for after run 12 (the game's own
 // right stick, turned round on both axes).
 struct Settings {
-    bool fpsCounter = true;
-    bool fullResolution = false;  // false: a step down when the GPU is the limit
+    std::atomic<bool> fpsCounter{true};
+    std::atomic<bool> dynamicResolution{true};  // a step down when the GPU is the limit
+    std::atomic<int> handheldLines{720}, dockedLines{1080};  // the resolution it starts from (basara3_quick.inc)
     bool cameraXNormal = true;
     bool cameraYNormal = true;
     bool music = true;  // the start menu's

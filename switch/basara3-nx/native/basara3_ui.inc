@@ -302,23 +302,52 @@ struct Row {
 
 inline void SettingsScreen(Canvas& c, const Font& small, const Font& big, const std::vector<Row>& rows, int selected,
                            const std::string& note) {
-    const int x = 250, w = 780;
-    int y = Panel(c, big, x, 70, w, 580, "Settings");
+    const int x = 250, w = 780, top = 40, h = 640;
+    int y = Panel(c, big, x, top, w, h, "Settings");
     for (size_t i = 0; i < rows.size(); ++i) {
         const bool lit = static_cast<int>(i) == selected;
         if (lit) {
-            Fill(c, x + 40, y - 4, w - 80, 52, kRed);
+            Fill(c, x + 40, y - 2, w - 80, 48, kRed);
         }
         const uint32_t colour = lit ? kWhite : kInk;
         Text(c, big, x + 64, y + (44 - big.line) / 2, rows[i].name, colour);
         Text(c, big, x + w - 64, y + (44 - big.line) / 2, rows[i].value, colour, Align::Right);
-        y += 58;
+        y += 50;
     }
     for (const std::string& line : Wrap(small, note, w - 80)) {
         Text(c, small, x + w / 2, y + 10, line, kGrey, Align::Centre);
         y += small.line;
     }
-    Text(c, small, x + w / 2, 70 + 580 - 44, "Atas/Bawah: pilih    Kiri/Kanan/A: ubah    B: kembali", kInk, Align::Centre);
+    Text(c, small, x + w / 2, top + h - 44, "Atas/Bawah: pilih    Kiri/Kanan/A: ubah    B: kembali", kInk, Align::Centre);
+}
+
+// The menu over the running game: a picture of its own, blended over the frame.
+constexpr int kQuickWidth = 660, kQuickHeight = 420;
+
+inline void QuickScreen(Canvas& c, const Font& small, const Font& big, const std::vector<Row>& rows, int selected,
+                        const std::string& note) {
+    c.resize(kQuickWidth, kQuickHeight, Rgb(18, 14, 18));
+    Frame(c, 0, 0, kQuickWidth, kQuickHeight, 2, kGold);
+    Fill(c, 2, 2, kQuickWidth - 4, 52, kRed);
+    Text(c, big, kQuickWidth / 2, 2 + (52 - big.line) / 2, "Menu Port", kWhite, Align::Centre);
+    int y = 68;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const bool lit = static_cast<int>(i) == selected;
+        if (lit) {
+            Fill(c, 16, y, kQuickWidth - 32, 44, Rgb(96, 14, 22));
+            Fill(c, 16, y, 5, 44, kGold);
+        }
+        const uint32_t colour = lit ? kWhite : Rgb(206, 198, 188);
+        Text(c, small, 36, y + (44 - small.line) / 2, rows[i].name, colour);
+        Text(c, small, kQuickWidth - 36, y + (44 - small.line) / 2,
+             lit && !rows[i].value.empty() ? "< " + rows[i].value + " >" : rows[i].value, lit ? kGold : colour, Align::Right);
+        y += 48;
+    }
+    y += 4;
+    for (const std::string& line : Wrap(small, note, kQuickWidth - 60)) {
+        Text(c, small, kQuickWidth / 2, y, line, Rgb(170, 162, 152), Align::Centre);
+        y += small.line;
+    }
 }
 
 // permille < 0: no bar

@@ -99,8 +99,14 @@ Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
 **Settings**, **Update game**, **Exit** (tombol atau layar sentuh).
 
 - **Settings** disimpan di `sdmc:/switch/basara3-nx/settings.ini`: penghitung
-  FPS, resolusi (Otomatis / Penuh), arah kamera, musik menu. Clock Switch tidak
+  FPS, resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
+  docked (1080p/900p/720p/540p), arah kamera, musik menu. Clock Switch tidak
   pernah diubah oleh game.
+- **Di dalam game, tekan + dan − bersamaan** untuk membuka menu port:
+  penghitung FPS, resolusi dinamis, resolusi handheld dan docked. Atas/bawah
+  memilih, kiri/kanan atau A mengubah, B atau + dan − lagi menutup. Perubahan
+  langsung terlihat dan tersimpan saat menu ditutup. Game tetap berjalan di
+  belakangnya tanpa menerima tombol, jadi jeda dulu kalau sedang bertarung.
 - **Start game** menampilkan splash dengan bar muat sampai video pembuka. Layar
   tali Wii Remote di baliknya ditekan A secara otomatis.
 - Gambar dan musiknya dibuat saat build (`tools/make-assets.py`) dari

@@ -16,7 +16,8 @@
 //
 // PADFILE is read while the game runs; append lines to steer it:
 //   press A 100 | press L+R 50 | wait 500 | lstick 0 32767 1000 |
-//   rstick 1 0 100 | monkey SECONDS SEED | threads | peek PTR OFFSET COUNT | quit
+//   rstick 1 0 100 | monkey SECONDS SEED | threads | peek PTR OFFSET COUNT |
+//   poke PTR OFFSET WORD | quit
 #include <switch.h>
 
 #include <dirent.h>
@@ -1243,6 +1244,41 @@ static void* PadThread(void*) {
                         Say("[0x%x] = 0x%08x (%g)", at + uint32_t(n) * 4, word, double(__builtin_bit_cast(float, word)));
                     }
                 }
+            } else if (sscanf(line, "poke %lx %lx %lx", &a, &b, &c) == 3) {
+                // `poke POINTER OFFSET WORD`; pointer 0: the offset is the address
+                auto rd = g_byName.find("WiinxGuestRead32"), wr = g_byName.find("WiinxGuestWrite32");
+                bool done = false;
+                if (rd != g_byName.end() && wr != g_byName.end()) {
+                    const auto raw = reinterpret_cast<uint32_t (*)(uint32_t)>(rd->second);
+                    const uint32_t at = (a ? __builtin_bswap32(raw(uint32_t(a))) : 0) + uint32_t(b);
+                    if (at >= 0x80000000u && at < 0x94000000u) {
+                        reinterpret_cast<void (*)(uint32_t, uint64_t)>(wr->second)(at, __builtin_bswap32(uint32_t(c)));
+                        Say("[0x%x] <- 0x%lx, terbaca 0x%x", at, c, __builtin_bswap32(raw(at)));
+                        done = true;
+                    }
+                }
+                if (!done) Say("poke GAGAL");
+            } else if (sscanf(line, "memory %99s", word) == 1) {
+                // the game's MEM1 and MEM2, one after the other, for a look at leisure
+                auto it = g_byName.find("WiinxGuestRead32");
+                FILE* out = it != g_byName.end() ? fopen(word, "wb") : nullptr;
+                if (out) {
+                    const auto raw = reinterpret_cast<uint32_t (*)(uint32_t)>(it->second);
+                    for (const auto& [from, size] : {std::pair{0x80000000u, 0x1800000u}, std::pair{0x90000000u, 0x4000000u}}) {
+                        static uint32_t words[4096];
+                        for (uint32_t at = 0; at < size; at += sizeof words) {
+                            for (uint32_t n = 0; n < 4096; ++n) words[n] = raw(from + at + n * 4);
+                            fwrite(words, 1, sizeof words, out);
+                        }
+                    }
+                    fclose(out);
+                }
+                Say("memori game -> %s%s", word, out ? "" : " GAGAL");
+            } else if (!strncmp(line, "trace", 5)) {
+                // logs/gx_trace_<frame>.txt of the next frame
+                auto it = g_byName.find("b3_trace_next");
+                if (it != g_byName.end()) *reinterpret_cast<volatile uint32_t*>(it->second) = 1;
+                Say("rekaman GX%s", it != g_byName.end() ? "" : " GAGAL");
             } else if (sscanf(line, "screen %99s", word) == 1) {
                 SaveScreen(word);
             } else if (sscanf(line, "profile %99s", word) == 1) {
@@ -1405,8 +1441,9 @@ static void Load(const char* path) {
         const auto* sym = reinterpret_cast<const Elf64_Sym*>(file + sh[i].sh_offset);
         for (size_t n = 0; n < sh[i].sh_size / sizeof *sym; ++n) {
             if (sym[n].st_shndx == SHN_UNDEF) continue;
-            if (ELF64_ST_TYPE(sym[n].st_info) == STT_OBJECT && !strncmp(names + sym[n].st_name, "basara3_gcov_", 13)) {
-                g_byName[names + sym[n].st_name] = g_base + sym[n].st_value;  // (`profile`)
+            if (ELF64_ST_TYPE(sym[n].st_info) == STT_OBJECT &&
+                (!strncmp(names + sym[n].st_name, "basara3_gcov_", 13) || !strncmp(names + sym[n].st_name, "b3_trace_", 9))) {
+                g_byName[names + sym[n].st_name] = g_base + sym[n].st_value;  // (`profile`, `trace`)
             }
             if (ELF64_ST_TYPE(sym[n].st_info) != STT_FUNC) continue;
             const char* name = names + sym[n].st_name;

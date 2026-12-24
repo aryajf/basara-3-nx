@@ -76,7 +76,16 @@ bool KeptAllowed() {
 }  // namespace
 
 extern "C" uint32_t WiinxPortMenuGraphicsOptions() {
-    return 0x002000u | 0x100000u | 0x200000u | (KeptAllowed() ? 0x400000u : 0u);
+    return 0x002000u | 0x100000u | 0x200000u | 0x800000u | (KeptAllowed() ? 0x400000u : 0u);
+}
+
+// the next frame's GX commands written out (logs/gx_trace_<frame>.txt): asked for
+// by the PC run's `trace` (tools/tests/pc-run/), which finds it by its name
+extern "C" {
+std::atomic<uint32_t> b3_trace_next{0};
+}
+extern "C" bool WiinxPortMenuGxTraceRequested() {
+    return b3_trace_next.load(std::memory_order_relaxed) != 0 && b3_trace_next.exchange(0) != 0;
 }
 
 // on the render thread, before the first of them is drawn
@@ -90,8 +99,8 @@ extern "C" void WiinxKeptRunsStarted() {
 // game's thread at every button press)
 extern "C" bool WiinxLogInBackground() { return true; }
 
-// (The camera's direction, the frame counter and the full-resolution choice are
-// the start menu's settings: basara3_frontend.cpp.)
+// (The camera's direction, the frame counter and the resolutions are the player's
+// settings: basara3_frontend.cpp.)
 
 namespace {
 
@@ -229,20 +238,25 @@ extern "C" void WiinxPortMenuRenderStats(const WiinxRenderStats* stats) {
 
 // at each frame's start, on the render thread
 extern "C" bool WiinxPortMenuEfbSize(uint32_t screenWidth, uint32_t screenHeight, uint32_t* width, uint32_t* height) {
+    // the player's choice for this screen, and the steps down from there
+    const int chosen = screenHeight > 720 ? b3::g_settings.dockedLines.load(std::memory_order_relaxed)
+                                          : b3::g_settings.handheldLines.load(std::memory_order_relaxed);
+    const uint32_t lines = std::min<uint32_t>(static_cast<uint32_t>(std::max(chosen, 480)), screenHeight);
     int lowest = 0;
-    while (lowest + 1 < kStepCount && screenHeight * kSteps[lowest + 1] / 1000 >= 480) {
+    while (lowest + 1 < kStepCount && lines * kSteps[lowest + 1] / 1000 >= 480) {
         ++lowest;
     }
     g_lowest = lowest;
-    if (b3::g_settings.fullResolution) {
+    if (!b3::g_settings.dynamicResolution.load(std::memory_order_relaxed)) {
         g_step = 0;
     }
     g_step = std::min(g_step, lowest);
-    if (g_step == 0) {
+    if (g_step == 0 && lines == screenHeight) {
         return false;  // (the screen's own size)
     }
-    *width = (screenWidth * kSteps[g_step] / 1000 + 4) & ~7u;
-    *height = (screenHeight * kSteps[g_step] / 1000 + 1) & ~1u;
+    const uint32_t across = screenWidth * lines / screenHeight;
+    *width = (across * kSteps[g_step] / 1000 + 4) & ~7u;
+    *height = (lines * kSteps[g_step] / 1000 + 1) & ~1u;
     return true;
 }
 
