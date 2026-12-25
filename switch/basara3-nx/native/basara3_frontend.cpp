@@ -111,6 +111,12 @@ void LoadSettings() {
         b3quick::Known(b3quick::kHandheld, std::atoi(b3release::Setting(text, "resolution_handheld").c_str()));
     g_settings.dockedLines =
         b3quick::Known(b3quick::kDocked, std::atoi(b3release::Setting(text, "resolution_docked").c_str()));
+    g_settings.fpsLock = b3quick::Known(b3quick::kFpsLock, std::atoi(b3release::Setting(text, "fps_lock").c_str()));
+    read("rumble", g_settings.rumble);
+    const int strength = std::atoi(b3release::Setting(text, "rumble_strength").c_str());
+    if (strength != 0) {  // (none written yet: the default stays)
+        g_settings.rumblePercent = b3quick::Known(b3quick::kRumble, strength);
+    }
     read("camera_x_normal", g_settings.cameraXNormal);
     read("camera_y_normal", g_settings.cameraYNormal);
     read("menu_music", g_settings.music);
@@ -120,39 +126,54 @@ void SaveSettings() {
     if (FILE* f = std::fopen(WIINX_GAME_PATH("settings.ini"), "wb")) {
         std::fprintf(f,
                      "fps_counter=%d\ndynamic_resolution=%d\nresolution_handheld=%d\nresolution_docked=%d\n"
-                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\n",
+                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\nrumble=%d\nrumble_strength=%d\nfps_lock=%d\n",
                      g_settings.fpsCounter.load(), g_settings.dynamicResolution.load(), g_settings.handheldLines.load(),
-                     g_settings.dockedLines.load(), g_settings.cameraXNormal, g_settings.cameraYNormal, g_settings.music);
+                     g_settings.dockedLines.load(), g_settings.cameraXNormal, g_settings.cameraYNormal, g_settings.music,
+                     g_settings.rumble.load(), g_settings.rumblePercent.load(), g_settings.fpsLock.load());
         std::fclose(f);
         fsdevCommitDevice("sdmc");
     }
 }
 
-// ---------- the four choices that the start menu and the menu over the game share
+// ---------- the choices that the start menu and the menu over the game share
 
 std::vector<b3ui::Row> SharedRows() {
     const auto onOff = [](bool v) { return std::string(v ? "Hidup" : "Mati"); };
+    const int lock = g_settings.fpsLock;
     return {{"Tampilkan FPS", onOff(g_settings.fpsCounter)},
+            {"Kunci FPS", lock == 0 ? std::string("Mati") : lock == b3quick::kFpsAuto ? std::string("Otomatis") : std::to_string(lock) + " fps"},
             {"Resolusi dinamis", onOff(g_settings.dynamicResolution)},
             {"Resolusi handheld", std::to_string(g_settings.handheldLines) + "p"},
-            {"Resolusi docked", std::to_string(g_settings.dockedLines) + "p"}};
+            {"Resolusi docked", std::to_string(g_settings.dockedLines) + "p"},
+            {"Getaran", onOff(g_settings.rumble)},
+            {"Kekuatan getaran", std::to_string(g_settings.rumblePercent) + "%"}};
 }
 
 void ChangeShared(int item, int by) {
     switch (item) {
     case b3quick::Fps: g_settings.fpsCounter = !g_settings.fpsCounter; break;
+    case b3quick::FpsLock: g_settings.fpsLock = b3quick::Step(b3quick::kFpsLock, g_settings.fpsLock, by); break;
     case b3quick::Dynamic: g_settings.dynamicResolution = !g_settings.dynamicResolution; break;
     // (from the highest down: right goes to the higher one)
     case b3quick::Handheld:
         g_settings.handheldLines = b3quick::Step(b3quick::kHandheld, g_settings.handheldLines, -by);
         break;
     case b3quick::Docked: g_settings.dockedLines = b3quick::Step(b3quick::kDocked, g_settings.dockedLines, -by); break;
+    case b3quick::Rumble:
+        g_settings.rumble = !g_settings.rumble;
+        b3::RumbleRefresh();
+        break;
+    case b3quick::Strength:  // (from the strongest down, as the heights)
+        g_settings.rumblePercent = b3quick::Step(b3quick::kRumble, g_settings.rumblePercent, -by);
+        b3::RumbleRefresh();
+        break;
     default: break;
     }
 }
 
 const char* NoteFor(int item) {
     switch (item) {
+    case b3quick::FpsLock: return "Mati: ikut game. Otomatis: 60, turun ke 30 yang rata saat adegan berat.";
     case b3quick::Dynamic: return "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.";
     case b3quick::Handheld: return "Dipakai saat Switch di tangan (layar 720p).";
     case b3quick::Docked: return "Dipakai saat Switch di dock (TV 1080p).";
@@ -489,7 +510,6 @@ private:
 struct Splash {
     std::atomic<bool> active{false};
     std::atomic<uint64_t> started{0}, strap{0}, done{0};
-    std::atomic<bool> game{false};
     std::atomic<int> target{30};  // permille
     int shown = kFirstShown;
     uint64_t last = 0;
@@ -515,6 +535,11 @@ struct Quick {
 } g_quick;
 
 constexpr uint64_t kFadeHoldMs = 250, kFadeMs = 600;
+// The wrist strap screen, from the opening of its file: A is pressed for the
+// player between the first two, and the splash gives way at the third - before
+// the save messages, which are the player's to see and to answer. (On the PC the
+// save is first read 3.7 s after that file, with a save or without.)
+constexpr uint64_t kStrapPressFromMs = 1500, kStrapPressUntilMs = 2900, kStrapDoneMs = 3200;
 
 void SplashDone(const char* why) {
     uint64_t expected = 0;
@@ -549,9 +574,6 @@ void FileOpened(const char* path) {
     } else if (has("strap_world.arc")) {
         uint64_t none = 0;
         g_splash.strap.compare_exchange_strong(none, NowMs());
-        Reached(750);
-    } else if (has("rom/game.arc")) {
-        g_splash.game.store(true);
         Reached(900);
     } else if (has("/movie/") || has("jpn/title.arc")) {
         SplashDone(path);
@@ -675,6 +697,10 @@ extern "C" uint32_t WiinxPortMenuOverlays(WiinxOverlayImage* images, uint32_t ma
         }
         alpha = static_cast<uint32_t>(1 + 253 * (kFadeMs - into) / kFadeMs);
     }
+    const uint64_t strap = g_splash.strap.load();
+    if (done == 0 && strap != 0 && now > strap + kStrapDoneMs) {
+        SplashDone("past the strap screen");
+    }
     if (done == 0 && now - started > 180000) {
         SplashDone("three minutes");
     }
@@ -716,12 +742,12 @@ extern "C" uint32_t WiinxPortMenuStickInvert() {
 }
 
 // The Wii's wrist strap screen waits for A, behind the splash where the player
-// cannot see it: pressed for them until the game goes on.
+// cannot see it: pressed for them.
 extern "C" uint64_t WiinxPortMenuRemap(int player, uint64_t held) {
     const uint64_t strap = g_splash.strap.load(std::memory_order_relaxed);
-    if (player == 0 && strap != 0 && g_splash.active.load() && !g_splash.game.load() && g_splash.done.load() == 0) {
+    if (player == 0 && strap != 0 && g_splash.active.load() && g_splash.done.load() == 0) {
         const uint64_t since = NowMs() - strap;
-        if (since > 1500 && since < 40000 && since % 700 < 150) {
+        if (since > kStrapPressFromMs && since < kStrapPressUntilMs && since % 700 < 150) {
             held |= HidNpadButton_A;
         }
     }
@@ -732,15 +758,16 @@ extern "C" uint64_t WiinxPortMenuRemap(int player, uint64_t held) {
 }
 
 // Whatever else might be asking behind the splash: a button takes it away once
-// the game has been waiting far longer than it ever does (the strap screen stays
-// 18 seconds by itself, run 15). Nothing on the splash asks for one.
+// the game has been waiting far longer than it ever does. Nothing on the splash
+// asks for one.
 extern "C" bool WiinxPortMenuInput(uint64_t held) {
     if (held != 0 && g_splash.active.load() && g_splash.done.load() == 0) {
-        const uint64_t strap = g_splash.strap.load(), now = NowMs();
-        if (now - g_splash.started.load() > 90000 || (strap != 0 && !g_splash.game.load() && now - strap > 45000)) {
+        if (NowMs() - g_splash.started.load() > 90000) {
             SplashDone("a button");
         }
     }
+    b3::FpsApply();
+    b3::SyncSaveApply();
     const b3quick::Turn turn = g_quick.menu.input(held, !g_splash.active.load());
     if (turn.change != 0) {
         ChangeShared(g_quick.menu.row(), turn.change);

@@ -99,19 +99,37 @@ Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
 **Settings**, **Update game**, **Exit** (tombol atau layar sentuh).
 
 - **Settings** disimpan di `sdmc:/switch/basara3-nx/settings.ini`: penghitung
-  FPS, resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
-  docked (1080p/900p/720p/540p), arah kamera, musik menu. Clock Switch tidak
+  FPS, kunci FPS (mati/otomatis/30/60), resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
+  docked (1080p/900p/720p/540p), getaran (hidup/mati) dan kekuatannya
+  (25/50/75/100%), arah kamera, musik menu. Clock Switch tidak
   pernah diubah oleh game.
 - **Di dalam game, tekan + dan − bersamaan** untuk membuka menu port:
-  penghitung FPS, resolusi dinamis, resolusi handheld dan docked. Atas/bawah
+  penghitung FPS, kunci FPS, resolusi dinamis, resolusi handheld dan docked,
+  getaran. Atas/bawah
   memilih, kiri/kanan atau A mengubah, B atau + dan − lagi menutup. Perubahan
   langsung terlihat dan tersimpan saat menu ditutup. Game tetap berjalan di
   belakangnya tanpa menerima tombol, jadi jeda dulu kalau sedang bertarung.
-- **Start game** menampilkan splash dengan bar muat sampai video pembuka. Layar
-  tali Wii Remote di baliknya ditekan A secara otomatis.
+- **Start game** menampilkan splash dengan bar muat sampai layar tali Wii Remote
+  lewat (A untuk layar itu ditekan otomatis). Pesan save sesudahnya tampil
+  seperti biasa dan dijawab sendiri oleh pemain.
 - Gambar dan musiknya dibuat saat build (`tools/make-assets.py`) dari
   `main-menu.webp`, `main-menu.mp3`, `splashscreen.jpg` (splash) dan
   `cover-art.webp` (ikon) di root repo (tidak di-commit). Tanpa file itu, game langsung mulai tanpa menu.
+
+## Sinkron Data dengan Sengoku BASARA 3
+
+Menu **Sinkron Data** di game menyalin kemajuan (level, senjata, koleksi) dari
+simpanan **Sengoku BASARA 3** versi Jepang (`SB3J`), game yang berbeda dari
+Utage. Di Wii, tanpa simpanan itu sinkronisasinya gagal. Port membuat sendiri
+simpanan **kosong** (ditulis oleh serializer game saat pertama dibuka), jadi
+sinkronisasi tidak gagal lagi, tetapi tidak ada kemajuan yang bertambah.
+
+Kalau punya simpanan asli (dari Wii atau Dolphin sendiri), ganti file ini:
+
+`sdmc:/switch/basara3-nx/system/nand/title/00010000/5342334a/data/share/savedata.bin`
+
+File yang sudah ada tidak pernah ditimpa oleh port. File `data.bin` hasil
+ekspor Wii masih terenkripsi dan harus diekstrak dulu.
 
 ## Mengirim hasil uji
 

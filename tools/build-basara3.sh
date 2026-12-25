@@ -102,7 +102,7 @@ for f in "$template"/native/*.cpp "$template"/native/*.inc; do
     [ -f "$f" ] || continue
     sync_file "$f" "$game/native/$(basename "$f")"
 done
-for f in "$template"/lean/*.h; do
+for f in "$template"/lean/*.h "$template"/lean/*.inc; do
     sync_file "$f" "$game/lean/$(basename "$f")"
 done
 [ "$(readlink "$game/disc" 2>/dev/null)" = "$disc" ] || ln -sfn "$disc" "$game/disc"
@@ -209,13 +209,22 @@ if [ "$profile_build" = 1 ]; then
     stage=
 elif [ -n "$(ls "$profile" 2>/dev/null | head -1)" ]; then
     echo "   memakai profil: $(ls "$profile" | wc -l) berkas"
-    shard_flags="$shard_flags -fprofile-use=$profile -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch"
+    # Tanpa ringkasan di berkasnya, GCC mengabaikan profil diam-diam (build 20-31).
+    python3 "$here/profile-summary.py" "$profile"
+    # -fprofile-correction: hitungan dari beberapa thread tidak selalu pas.
+    shard_flags="$shard_flags -fprofile-use=$profile -fprofile-partial-training -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch"
     shard_flags="$shard_flags -fno-unroll-loops -fno-peel-loops -fno-tracer -fno-split-loops -fno-unswitch-loops -fno-tree-vectorize"
 fi
 WIINX_SHARD_FLAGS=${WIINX_SHARD_FLAGS:-$shard_flags} \
     "$tools/wiinx-build" "$game" --skip-translate --jobs "$jobs"
 nro=$game/build/basara3-nx.nro
 [ -f "$nro" ] || { echo "tidak ada NRO" >&2; exit 1; }
+if [ "$profile_build" != 1 ] && [ -n "$(ls "$profile" 2>/dev/null | head -1)" ]; then
+    # Bukti profilnya terpakai: fungsi panas mendapat section sendiri.
+    hot=$("$DEVKITPRO/devkitA64/bin/aarch64-none-elf-objdump" -h "$game/build/libdol-nx-build/libmkw_base_shared.a" | grep -c '\.text\.hot' || true)
+    echo "   PGO: $hot fungsi panas dikumpulkan"
+    [ "$hot" -gt 0 ] || { echo "profil tidak terpakai oleh compiler" >&2; exit 1; }
+fi
 
 if [ -n "$stage" ]; then
     # Satu folder untuk semuanya (switch_layout.h, patch 0005):

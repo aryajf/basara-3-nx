@@ -707,3 +707,78 @@ gambar (`testing_logs/run19/shots/`):
   layar judul, resolusi diganti ke 480 dan gambar langsung menjadi 856x480.
 - Uji pertarungan di PC (800 detik, jam diperlambat 4x), layar judul dan
   `lean-shards` lolos tanpa `RUSAK`. Gambarnya sendiri baru bisa dinilai di Switch.
+
+## Uji 20-21 di Switch (25 Desember 2026, v0.1.1)
+
+- Simpan data berjalan: `save_h.bin` di Switch berubah dari yang disalin. Pesan
+  "Gagal menyinkronkan data simpanan" adalah menu Sync Data game yang mencari
+  simpanan Sengoku BASARA 3 (bukan Utage), jadi wajar gagal.
+- Laporan pemain lain (force close di 2% splash): `system/bootstrap` dan `disc`
+  tidak ada di kartu SD-nya.
+- Keluhan: splash menutup terlalu lama (layar Wii dan pesan muat simpanan ikut
+  tertutup), suara OK berbunyi dua kali di sekitar 75% (tombol A otomatis).
+
+## Build 26 (25 Desember 2026): getaran, kunci FPS, splash, PGO ulang
+
+- **Splash** menutupi logo WII-NX dan layar strap Wii lalu selesai 3,2 detik
+  setelah `strap_world.arc` dibuka. Pesan simpanan sesudahnya dijawab pemain;
+  A otomatis hanya untuk layar strap.
+- **Getaran** (`basara3_rumble.cpp`): `WPADControlMotor` 0x805D7510 dan
+  `WPADIsMotorEnabled` 0x805D7620 ke motor Switch. "Putar getaran" game
+  0x800CF4C8 hanya meneruskan tipe pad nunchuk (bit 0x2); native-nya juga
+  meneruskan classic controller (0x4). Ada di pengaturan: nyala/mati dan
+  kekuatan 100/75/50/25 (bawaan 50).
+- **Kunci FPS** (`basara3_fps.cpp`, mengganti `sGame::setFrameRate` 0x800EA524):
+  Mati / 30 / 60. Game sendiri meminta 60 (menu, stage 1 pemain) dan 30 (2
+  pemain, cutscene); kecepatan game tetap benar karena berbasis waktu frame.
+- **PGO dilatih ulang** karena terjemahan ulang mengubah nama shard: 72 dari 72
+  shard yang dipakai punya profil.
+- Uji PC: getaran dipicu dengan kode sementara (sudah dibuang), motor menyala
+  0,75 pada kekuatan 75% dan mati di akhir; kunci 30 membuat game memakai mode
+  30 fps; splash selesai sebelum simpanan dibaca; tes `frontend` lolos.
+- Belum terbukti: di pertempuran otomatis PC game tidak pernah meminta getaran
+  sendiri, jadi pemicunya di dalam game baru bisa dinilai di Switch. Kunci 60
+  pada 2 pemain atau cutscene belum diuji.
+
+## Uji 22 (25 Desember 2026): "sinkronisasi gagal", dan build 29
+
+- Laporan: menu Sinkron Data gagal. Screenshot: simpanan "Sengoku BASARA 3"
+  tidak ada. `save_h.bin` Utage sama dengan uji sebelumnya, log tanpa galat
+  simpanan.
+- Dari program game: Sinkron Data membuka judul lain `SB3J` (0x804E9114,
+  0x804EAD58), file `share\savedata.bin`, lalu menggabungkan yang lebih tinggi
+  ke simpanan Utage (0x8010EB44, 0x8010EE5C). Bukan kesalahan port: file itu
+  memang tidak ada di kartu SD.
+- Uji PC dengan kode sementara (sudah dibuang), memanggil pemeriksaan milik game
+  (0x8010D278): tanpa file menjawab tidak ada, dengan file tiruan di
+  `title/00010000/5342334a/data/share/savedata.bin` menjawab ada. Penggabungan
+  dengan simpanan SB3 asli belum diuji (belum punya filenya).
+- Build 29: folder itu dibuat saat boot (`basara3_nand.cpp`).
+
+## Build 31 (25 Desember 2026): simpanan Sengoku BASARA 3 kosong
+
+- Pengguna tidak punya simpanan SB3 dan minta diperbaiki di port.
+- Format `savedata.bin` SB3: XFS versi `0x291`, 0xF000 byte, 4 byte terakhir
+  CRC32 tanpa komplemen akhir. Penulisnya di game: 0x8010D770.
+- `basara3_nand.cpp` (`SyncSaveApply`, sekali, setelah 600 pembacaan pad): kalau
+  file belum ada, serializer game (0x80684170) menuliskan record kosong ke
+  buffer (tanpa lewat NAND game), lalu port menulis filenya. Tidak ada data game
+  di repo.
+- Uji PC: pemeriksaan game 0x8010E640 menerima file itu (file rusak ditolak);
+  penggabungan 0x8010EAC0 dengan simpanan pengguna mengubah 0 byte; file yang
+  sudah ada tidak ditimpa; pemain baru tanpa simpanan tetap bisa membuatnya.
+- Belum dilihat: alurnya di menu Sinkron Data yang sebenarnya (uji di Switch).
+
+## Run 23 (build 31) dan build 33: optimasi untuk clock bawaan
+
+Run 23 (handheld, lewat 1-2-Switch): CPU 1030 MHz sepanjang sesi (run 20-22: 1543-1616 MHz, dari profil forwarder). Tidak ada crash. Thread game adalah batasnya (adegan berat rata-rata 38,6 fps). Getaran terbukti diminta game (`[rumble] game asks: pattern 0, pad type 1c`). Pengguna minta dioptimasi untuk clock bawaan.
+
+Temuan:
+- **PGO build 20-31 tidak pernah terpakai**: `.gcda` tanpa ringkasan diabaikan GCC tanpa peringatan. `tools/profile-summary.py` menambahkannya; build sekarang gagal bila tidak ada fungsi `.text.hot`.
+- Sampel thread game: 55% jatuh di instruksi baca (porsi statis 15%); alamat host diambil dari tabel, jadi setiap baca menunggu baca lain dulu.
+
+Build 33 (dirilis sebagai v0.1.2):
+- Alamat host = konstanta + alamat guest untuk seluruh jendela 0x80000000-0x9FFFFFFF (satu blok 512 MB, `--wrap=aligned_alloc`), satu perbandingan untuk cek. Di shard panas, baca tabel 6770 → 97. Salah pointer ke celah dibaca nol, tidak mematikan game. Uji `lean-shards` lolos.
+- PGO dilatih ulang: 1222 fungsi panas.
+- Kunci FPS **Otomatis**: 60, turun ke 30 rata saat adegan berat.
+- Uji PC: main acak 1100 detik tanpa macet/crash; mode otomatis 250 detik berpindah 30/60 dengan benar. Perbandingan kecepatan PC tidak konklusif (adegan menyimpang; qemu tidak meniru latensi memori). **Belum diukur di Switch.**

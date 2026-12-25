@@ -100,6 +100,8 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
   shader; kedip splash di 2%, ikon Start game gelap.
 - [x] Build 20: PGO dan shader bawaan. Uji 19: performa cukup, optimasi dihentikan (permintaan pengguna).
 - [ ] Uji 20 (build 21): adegan cerita tidak kabur, bar perwira muncul, menu + dan −.
+- [x] Build 26: getaran, kunci FPS, splash sampai layar strap, PGO ulang.
+- [ ] Uji di Switch (build 33: fps di adegan berat pada clock bawaan, Kunci FPS Otomatis, tidak freeze; plus sisa build 31): getaran saat bertarung, kunci FPS 30/60, splash, suara ganda, Sinkron Data.
 - [ ] Cabut profiler sementara di `basara3_perf.cpp`.
 
 ### Fase 6: Polish & distribusi

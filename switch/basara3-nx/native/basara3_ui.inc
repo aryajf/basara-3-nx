@@ -307,12 +307,12 @@ inline void SettingsScreen(Canvas& c, const Font& small, const Font& big, const 
     for (size_t i = 0; i < rows.size(); ++i) {
         const bool lit = static_cast<int>(i) == selected;
         if (lit) {
-            Fill(c, x + 40, y - 2, w - 80, 48, kRed);
+            Fill(c, x + 40, y, w - 80, 38, kRed);
         }
         const uint32_t colour = lit ? kWhite : kInk;
-        Text(c, big, x + 64, y + (44 - big.line) / 2, rows[i].name, colour);
-        Text(c, big, x + w - 64, y + (44 - big.line) / 2, rows[i].value, colour, Align::Right);
-        y += 50;
+        Text(c, big, x + 64, y + (38 - big.line) / 2, rows[i].name, colour);
+        Text(c, big, x + w - 64, y + (38 - big.line) / 2, rows[i].value, colour, Align::Right);
+        y += 38;  // (eleven rows and a note fit the panel)
     }
     for (const std::string& line : Wrap(small, note, w - 80)) {
         Text(c, small, x + w / 2, y + 10, line, kGrey, Align::Centre);
@@ -322,7 +322,7 @@ inline void SettingsScreen(Canvas& c, const Font& small, const Font& big, const 
 }
 
 // The menu over the running game: a picture of its own, blended over the frame.
-constexpr int kQuickWidth = 660, kQuickHeight = 420;
+constexpr int kQuickWidth = 660, kQuickHeight = 564;
 
 inline void QuickScreen(Canvas& c, const Font& small, const Font& big, const std::vector<Row>& rows, int selected,
                         const std::string& note) {

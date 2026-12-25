@@ -1,6 +1,6 @@
 // Sengoku Basara 3 Utage: the run-time half of lean/guest_lean.h (run 14,
 // docs/STATUS.md): the table that takes a call through a pointer to translated
-// code, and a start-up check of what the leaner accesses take for granted.
+// code, and the host memory the leaner accesses count on.
 #include "abi_bridge.h"
 #include "memory_access.h"
 
@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <malloc.h>
+
+#include "lean/guest_map.inc"
 
 void SwitchBootLogExternal(const char* text) noexcept;
 
@@ -41,24 +45,35 @@ void IndirectCallMiss(uint32_t target, CpuContext* ctx) {
 
 }  // namespace Lean
 
-// Accesses to MEM1 through r1 or a known address have no test (guest_lean.h):
-// all of it has to be mapped, in one piece, on the short way. Called once guest
-// memory exists (basara3_boot.cpp).
+// The toolkit asks for MEM1 and MEM2 one by one (guest_flat_memory.cpp, 64 KiB
+// aligned, whichever comes first); both come out of one block that covers the
+// 512 MiB of cached addresses (link_libraries.txt wraps the call). What the
+// game does not have of it, 360 MiB, stays unused: the heap is 3 GB.
+extern "C" void* __real_aligned_alloc(size_t alignment, size_t size);
+extern "C" void* __wrap_aligned_alloc(size_t alignment, size_t size) {
+    static uint8_t* window = nullptr;
+    const bool mem1 = size == Memory::kMem1Size, mem2 = size == Memory::kMem2Size;
+    if (alignment != 0x10000u || !(mem1 || mem2)) return __real_aligned_alloc(alignment, size);
+    if (window == nullptr) {
+        auto* arena = static_cast<uint8_t*>(__real_aligned_alloc(alignment, Lean::kArenaSize));
+        if (arena == nullptr) return nullptr;
+        std::memset(arena, 0, Lean::kArenaSize);  // (the heap's memory has been used before)
+        window = arena + Lean::kSpare;
+    }
+    return window + (mem1 ? 0 : Lean::kMem2Offset);
+}
+
+// Accesses through the short forms have no other proof (guest_lean.h): MEM1 and
+// MEM2 have to be in that block. Called once guest memory exists (basara3_boot.cpp).
 void Basara3CheckLeanMemory() {
-    // (the last megabyte, 0x817, is on the checked way by the toolkit's rule: an
-    // access running off the end of a mapping must be caught. It is backed all the
-    // same, in the same piece, so the short forms reach it.)
-    const uintptr_t first = Lean::kMapped[0x800];
-    bool whole = first != 0;
-    for (uint32_t page = 0x801; page < 0x817; ++page) whole = whole && Lean::kMapped[page] == first;
-    if (!whole) {
-        SwitchBootLogExternal("[lean] MEM1 is not one mapped piece: the translated code's short accesses cannot work");
+    const uint32_t mem2 = Lean::FindMemory();
+    if (mem2 == 0) {
+        SwitchBootLogExternal("[lean] MEM1 and MEM2 are not 256 MB apart: the translated code cannot work");
         std::abort();
     }
-    // (thread stacks can be in MEM2 as well; its last page belongs to IOS)
-    uint32_t mem2 = 0;
-    while (mem2 < 0x40 && Lean::kMapped[0x900 + mem2] != 0) ++mem2;
-    char line[96];
-    std::snprintf(line, sizeof(line), "[lean] MEM1 whole, MEM2 %u MB on the short way", mem2);
+    const struct mallinfo heap = mallinfo();
+    char line[128];
+    std::snprintf(line, sizeof(line), "[lean] MEM1 whole, MEM2 %u MB on the short way; heap %zu MB in use",
+                  mem2, static_cast<size_t>(heap.uordblks) >> 20);
     SwitchBootLogExternal(line);
 }

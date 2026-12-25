@@ -5,12 +5,19 @@
 // the toolkit's helpers; nothing else includes this file, so the toolkit and
 // the other game built on it stay as they are. What changes:
 //
-//  - An access names its base register and its displacement. The page look-up is
-//    done on the base, through tables the compiler may take as constant, so all
-//    fields read through one pointer share one look-up (each access had its own:
-//    an adrp, a shift, a load and a test for every guest load and store).
-//    A displacement is at most 32 KiB, and guest RAM is contiguous in host
-//    memory, so an access next to its base's page is still in that mapping.
+//  - An access names its base register and its displacement, and the test is
+//    done on the base, so all fields read through one pointer share one test. A
+//    displacement is at most 32 KiB.
+//  - The test is arithmetic: is the base in the 512 MiB of cached addresses, in
+//    which MEM1 and MEM2 lie? Behind them stands one block of host memory of
+//    the same size (basara3_lean.cpp), so any such address has a place, and
+//    where it is needs no table. The toolkit's form looks the place up: every
+//    load waited for another load first, following a pointer cost twice the
+//    time, and a quarter of the game thread's samples in battle stood on that
+//    first load (run 23). A wild pointer into the gap reads zeros instead of
+//    ending the game, and a store into the game's code is a store, as on the
+//    console (the toolkit ends the game; this one never does it). The other
+//    addresses - uncached, physical, the locked cache, devices - go the slow way.
 //  - r1 always points into RAM, and so does an address in MEM1 the compiler
 //    knows (a global): accesses through them need no test at all.
 //  - A single that comes from lfs and goes to stfs in the same block is moved
@@ -43,17 +50,9 @@ namespace Lean {
 using MemoryInline::GuestValue;
 using MemoryInline::MaybeByteSwap;
 
-// The toolkit's own tables, declared constant: they are filled before guest
-// code runs. The one later change is a page of readable entries going to zero
-// while a copy of the frame buffer into it is pending, which a function that
-// already looked the page up may miss: it would have to start the copy itself
-// and read it back through a pointer it had read through before.
-extern const LEAN_HIDDEN uintptr_t kReadable[MemoryInline::kPageCount]
-    __asm__("_ZN12MemoryInline22g_fullReadablePageBiasE");
-extern const LEAN_HIDDEN uintptr_t kWritable[MemoryInline::kPageCount]
-    __asm__("_ZN12MemoryInline22g_fullWritablePageBiasE");
-extern const LEAN_HIDDEN uintptr_t kMapped[MemoryInline::kPageCount]
-    __asm__("_ZN12MemoryInline14g_fullPageBiasE");
+// What to add to a guest address. Declared constant: set before guest code runs.
+extern const LEAN_HIDDEN uintptr_t kBase __asm__("_ZN4Lean6g_baseE");
+inline constexpr uint32_t kWindow = 0x80000000u, kWindowSize = 0x20000000u;
 
 // Where an access goes: a base register's value and a displacement.
 struct At {
@@ -67,18 +66,15 @@ struct OnStack {
     int32_t offset;
 };
 
-LEAN_INLINE uintptr_t Bias(const uintptr_t (&table)[MemoryInline::kPageCount], uint32_t base) {
-    if (__builtin_constant_p(base) && base - 0x80000000u < 0x01800000u) {
-        const uintptr_t bias = kMapped[0x800];  // (all of MEM1 is one piece of host memory)
-        if (bias == 0) __builtin_unreachable();
-        return bias;
-    }
-    return table[base >> MemoryInline::kPageShift];
+// (0x80000000 is the smallest number a register can hold, signed: the window is
+// everything below its end, one compare)
+LEAN_INLINE bool InWindow(uint32_t base) {
+    return static_cast<int32_t>(base) < static_cast<int32_t>(kWindow + kWindowSize);
 }
-LEAN_INLINE uint8_t* Host(uintptr_t bias, uint32_t base, int32_t offset) {
-    return reinterpret_cast<uint8_t*>(bias + base) + offset;
+LEAN_INLINE uint8_t* Host(At a) { return reinterpret_cast<uint8_t*>(kBase + a.base) + a.offset; }
+LEAN_INLINE uint8_t* Host(OnStack a) {
+    return Host(At{a.base, a.offset});
 }
-LEAN_INLINE uint8_t* Host(OnStack a) { return Host(Bias(kMapped, a.base), a.base, a.offset); }
 
 template <typename To, typename From>
 LEAN_INLINE To Bits(From value) {
@@ -92,9 +88,8 @@ LEAN_INLINE To Bits(From value) {
 
 template <typename T>
 LEAN_INLINE T Read(At a) {
-    const uintptr_t bias = Bias(kReadable, a.base);
     T raw;
-    if (bias != 0) [[likely]] std::memcpy(&raw, Host(bias, a.base, a.offset), sizeof(T));
+    if (InWindow(a.base)) [[likely]] std::memcpy(&raw, Host(a), sizeof(T));
     else raw = MemoryInline::SlowRawRead<T>(a.guest());
     return MaybeByteSwap(raw);
 }
@@ -107,8 +102,7 @@ LEAN_INLINE T Read(OnStack a) {
 template <typename T>
 LEAN_INLINE void Write(At a, T value) {
     const T raw = MaybeByteSwap(value);
-    const uintptr_t bias = Bias(kWritable, a.base);
-    if (bias != 0) [[likely]] std::memcpy(Host(bias, a.base, a.offset), &raw, sizeof(T));
+    if (InWindow(a.base)) [[likely]] std::memcpy(Host(a), &raw, sizeof(T));
     else MemoryInline::SlowRawWrite<GuestValue::Integer, T>(a.guest(), raw);
 }
 template <typename T>
@@ -132,9 +126,8 @@ using MemoryInline::SwapLoadedSingle;
 // A value in guest memory as the host register holds it before the byte swap.
 template <typename Raw, typename Word>
 LEAN_INLINE Raw ReadRaw(At a) {
-    const uintptr_t bias = Bias(kReadable, a.base);
     Raw raw;
-    if (bias != 0) [[likely]] std::memcpy(&raw, Host(bias, a.base, a.offset), sizeof(raw));
+    if (InWindow(a.base)) [[likely]] std::memcpy(&raw, Host(a), sizeof(raw));
     else raw = Bits<Raw>(MemoryInline::SlowRawRead<Word>(a.guest()));
     return raw;
 }
@@ -146,8 +139,7 @@ LEAN_INLINE Raw ReadRaw(OnStack a) {
 }
 template <GuestValue Kind, typename Word, typename Raw>
 LEAN_INLINE void WriteRaw(At a, Raw raw) {
-    const uintptr_t bias = Bias(kWritable, a.base);
-    if (bias != 0) [[likely]] std::memcpy(Host(bias, a.base, a.offset), &raw, sizeof(raw));
+    if (InWindow(a.base)) [[likely]] std::memcpy(Host(a), &raw, sizeof(raw));
     else MemoryInline::SlowRawWrite<Kind, Word>(a.guest(), Bits<Word>(raw));
 }
 template <GuestValue Kind, typename Word, typename Raw>
@@ -207,14 +199,7 @@ LEAN_INLINE uint8_t* Some(uint8_t* host) {
 }
 template <bool NeedsRead, bool NeedsWrite>
 LEAN_INLINE uint8_t* Range(At a) {
-    if constexpr (NeedsWrite) {
-        const uintptr_t bias = Bias(kWritable, a.base);
-        if (bias == 0 || (NeedsRead && Bias(kReadable, a.base) == 0)) return nullptr;
-        return Some(Host(bias, a.base, a.offset));
-    } else {
-        const uintptr_t bias = Bias(kReadable, a.base);
-        return bias != 0 ? Some(Host(bias, a.base, a.offset)) : nullptr;
-    }
+    return InWindow(a.base) ? Some(Host(a)) : nullptr;
 }
 template <bool NeedsRead, bool NeedsWrite>
 LEAN_INLINE uint8_t* Range(OnStack a) { return Some(Host(a)); }

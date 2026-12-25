@@ -16,6 +16,9 @@ constexpr uint64_t kBoth = kPlus | kMinus;
 // The heights to choose from, in lines: never under the Wii's own 480.
 constexpr int kHandheld[] = {720, 630, 540, 480};
 constexpr int kDocked[] = {1080, 900, 720, 540};
+constexpr int kRumble[] = {100, 75, 50, 25};  // strength, percent
+constexpr int kFpsAuto = 1;
+constexpr int kFpsLock[] = {0, kFpsAuto, 30, 60};  // 0: not locked
 
 // the choice `by` places after `now` (which may be none of them), round the ends
 template <int N>
@@ -83,7 +86,61 @@ private:
     bool blocked_ = false;
 };
 
-enum Item { Fps, Dynamic, Handheld, Docked, Close, kItems };
+// The automatic frame rate: 60 while the console keeps up. A scene that takes
+// 20 to 30 ms a frame is shown for one or two of the screen's 16.7 ms in turn,
+// which looks worse than an even 30, so such a scene gets 30; and 60 again once
+// the game's thread would be done in time for it. Coming back too early costs a
+// second of stutter, so each time that happens the next try waits twice as long.
+class AutoRate {
+public:
+    static constexpr float kSlowMs = 19.0f;   // a frame at 60, on average: under 53 fps
+    static constexpr float kEasyMs = 12.5f;   // the thread's own work a frame, for 60 to hold
+    static constexpr float kHitchMs = 120.0f; // loading, not the scene
+    static constexpr int kFirstWait = 3, kLongestWait = 48;
+
+    int rate() const { return rate_; }
+
+    // Once a frame: how long since the last, and how long the game's thread
+    // worked in it (0: not known, then 30 stays until something resets this).
+    int frame(float ms, float workMs) {
+        if (ms <= 0.0f || ms > kHitchMs) return rate_;
+        ++frames_;
+        total_ += ms;
+        work_ += workMs;
+        if (total_ < 1000.0f) return rate_;
+        const float each = total_ / static_cast<float>(frames_), work = work_ / static_cast<float>(frames_);
+        frames_ = 0;
+        total_ = work_ = 0.0f;
+        ++seconds_;  // (at this rate)
+        if (rate_ == 60) {
+            run_ = each > kSlowMs ? run_ + 1 : 0;
+            if (seconds_ == 30) wait_ = kFirstWait;  // (it held)
+            if (run_ == 2) {
+                if (tried_ && seconds_ < 15) wait_ = wait_ * 2 > kLongestWait ? kLongestWait : wait_ * 2;
+                turn(30);
+            }
+        } else {
+            run_ = work > 0.0f && work < kEasyMs ? run_ + 1 : 0;
+            if (run_ >= wait_) {
+                tried_ = true;
+                turn(60);
+            }
+        }
+        return rate_;
+    }
+    void reset() { *this = AutoRate(); }
+
+private:
+    void turn(int rate) {
+        rate_ = rate;
+        run_ = seconds_ = 0;
+    }
+    int rate_ = 60, frames_ = 0, run_ = 0, seconds_ = 0, wait_ = kFirstWait;
+    float total_ = 0.0f, work_ = 0.0f;
+    bool tried_ = false;
+};
+
+enum Item { Fps, FpsLock, Dynamic, Handheld, Docked, Rumble, Strength, Close, kItems };
 
 struct Turn {
     int change = 0;       // the item under the cursor, one place back (-1) or on (1)

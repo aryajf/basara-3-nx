@@ -21,4 +21,4 @@ if [ ! -x "$out/pcrun" ] || [ "$here/pcrun.cpp" -nt "$out/pcrun" ]; then
         -Wall -Wno-attributes -D__SWITCH__ -I"$out/inc" -isystem "$libnx/include" "$here/pcrun.cpp" ${gcov:+-Wl,-u,__gcov_info_to_gcda "$gcov"} -o "$out/pcrun"
 fi
 [ -n "$1" ] || exit 0
-exec timeout -s KILL "${4:-120}" qemu-aarch64 "$out/pcrun" "$1" "$2" "$3"
+exec timeout -s KILL "${4:-120}" ${PCRUN_QEMU:-qemu-aarch64} "$out/pcrun" "$1" "$2" "$3"

@@ -205,6 +205,12 @@ static Result H_svcGetInfo(u64* out, u32 id, Handle, u64 sub) {
         case InfoType_AslrRegionSize: *out = kAslrSize; return 0;
         case InfoType_StackRegionAddress: *out = kStackAt; return 0;
         case InfoType_StackRegionSize: *out = kStackSize; return 0;
+        case InfoType_ThreadTickCount: {  // (the calling thread's, whoever is asked for)
+            timespec spent;
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spent);
+            *out = u64(spent.tv_sec) * 19200000ull + u64(spent.tv_nsec) * 12ull / 625ull;
+            return 0;
+        }
         default: *out = 0; return 0xF001;
     }
 }
@@ -1046,7 +1052,7 @@ static void H_audrvVoiceStop(AudioDriver*, int id) {
     pthread_mutex_unlock(&g_audioLock);
 }
 static bool H_audrvVoiceIsPlaying(AudioDriver*, int) { return true; }
-static bool H_audrvVoiceAddWaveBuf(AudioDriver*, int id, AudioDriverWaveBuf* w) {
+static bool H_audrvVoiceAddWaveBuf(AudioDriver* d, int id, AudioDriverWaveBuf* w) {
     pthread_mutex_lock(&g_audioLock);
     Voice& v = g_voices[id];
     if (v.queue.empty()) v.headSince = GameNs();
@@ -1057,7 +1063,13 @@ static bool H_audrvVoiceAddWaveBuf(AudioDriver*, int id, AudioDriverWaveBuf* w) 
     int peak = 0;
     for (uint64_t i = 0; i < n * 2 && i * 2 < w->size; i += 7)
         peak = std::max(peak, abs(int(w->data_pcm16[w->start_sample_offset * 2 + s64(i)])));
-    if (peak > 64) g_audioLoud.fetch_add(n);
+    // (what a player hears: loud, and the final mix not muted; each start is told)
+    const bool loud = peak > 64, muted = d->in_mixes[AUDREN_FINAL_MIX_ID].volume <= 0.0f;
+    static int before = 0;
+    const int now = !loud ? 0 : muted ? 1 : 2;
+    if (now != before && now != 0) Say("suara game mulai: %s (puncak %d)", muted ? "DIBISUKAN" : "terdengar", peak);
+    before = now;
+    if (loud && !muted) g_audioLoud.fetch_add(n);
     pthread_mutex_unlock(&g_audioLock);
     return true;
 }
@@ -1104,6 +1116,14 @@ static Result H_audoutWaitPlayFinish(AudioOutBuffer** released, u32* count, u64)
 }
 
 // --------------------------------------------------------------- controllers
+
+// (rumble: each time the motors start or stop)
+static Result H_hidSendVibrationValues(const HidVibrationDeviceHandle*, const HidVibrationValue* v, s32) {
+    static float before = 0;
+    if (v->amp_low != before) Say("getar %.2f", v->amp_low);
+    before = v->amp_low;
+    return 0;
+}
 
 static std::atomic<uint64_t> g_buttons;
 static std::atomic<int> g_stick[4];
@@ -1402,7 +1422,7 @@ static const Hook kHooks[] = {
     FN(padUpdate), OK(padConfigureInput), FN(appletMainLoop), FN(appletGetOperationMode), OK(appletSetCpuBoostMode),
     {"hidGetSixAxisSensorStates", (void*)H_NoStates}, {"hidGetTouchScreenStates", (void*)H_NoStates},
     OK(hidGetSixAxisSensorHandles), OK(hidInitializeTouchScreen), OK(hidInitializeVibrationDevices),
-    OK(hidSendVibrationValues), OK(hidSetNpadJoyHoldType), OK(hidStartSixAxisSensor), OK(hidStopSixAxisSensor),
+    FN(hidSendVibrationValues), OK(hidSetNpadJoyHoldType), OK(hidStartSixAxisSensor), OK(hidStopSixAxisSensor),
     NO(hidLaShowControllerSupport), NO(accountInitialize), NO(accountGetPreselectedUser), NO(accountGetLastOpenedUser),
     NO(socketInitialize), OK(socketExit), NO(smInitialize), OK(smExit), NO(clkrstInitialize), NO(apmInitialize),
 };

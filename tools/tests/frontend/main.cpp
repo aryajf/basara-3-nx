@@ -36,6 +36,7 @@ static void Save(const b3ui::Canvas& c, const std::string& path) {
 // the menu over the game: + and - together, and what the game sees of them
 static void QuickButtons() {
     using namespace b3quick;
+    CHECK(Known(kFpsLock, 45) == 0 && Step(kFpsLock, 0, 1) == kFpsAuto && Step(kFpsLock, kFpsAuto, 1) == 30 && Step(kFpsLock, 0, -1) == 60);
     CHECK(Known(kHandheld, 0) == 720 && Known(kDocked, 900) == 900 && Known(kDocked, 480) == 1080);
     CHECK(Step(kDocked, 1080, 1) == 900 && Step(kDocked, 1080, -1) == 540 && Step(kHandheld, 480, 1) == 720);
     PairFilter f;
@@ -47,6 +48,30 @@ static void QuickButtons() {
     CHECK(f.apply(kPlus, 7200) == 0 && f.apply(kPlus, 7400) == 0 && f.apply(0, 7416) == 0 && f.apply(0, 7450) == 0);
     CHECK(f.apply(kPlus, 8000) == 0 && f.apply(kPlus, 8100) == kPlus);  // and as before afterwards
     f.apply(0, 9000);
+
+    // the automatic frame rate: `seconds` of frames that take `at60` ms when
+    // free, `work` of it on the game's thread
+    AutoRate r;
+    const auto play = [&r](int seconds, float at60, float work) {
+        for (float t = 0; t < static_cast<float>(seconds) * 1000.0f;) {
+            const float ms = r.rate() == 30 ? 33.33f : at60;
+            r.frame(ms, work);
+            t += ms;
+        }
+        return r.rate();
+    };
+    CHECK(play(20, 16.7f, 12.0f) == 60 && play(1, 25.0f, 22.0f) == 60);  // (one bad second is nothing)
+    CHECK(play(2, 16.7f, 12.0f) == 60 && play(4, 25.0f, 22.0f) == 30);
+    CHECK(play(60, 25.0f, 22.0f) == 30 && play(2, 16.7f, 11.0f) == 30 && play(3, 16.7f, 11.0f) == 60);
+    CHECK(play(4, 25.0f, 11.0f) == 30);   // too early (the renderer is what is slow) ...
+    CHECK(play(3, 25.0f, 11.0f) == 30 && play(3, 16.7f, 11.0f) == 60);  // ... so the next try takes longer
+    CHECK(play(40, 16.7f, 11.0f) == 60 && play(4, 25.0f, 20.0f) == 30);
+    CHECK(play(5, 16.7f, 11.0f) == 60);   // and it held: as at first
+    play(4, 25.0f, 20.0f);
+    CHECK(r.rate() == 30 && play(120, 25.0f, 0.0f) == 30);  // work not known: stays
+    r.reset();
+    r.frame(5000.0f, 10.0f); r.frame(900.0f, 10.0f); r.frame(900.0f, 10.0f);  // loading
+    CHECK(play(3, 16.7f, 12.0f) == 60);
 
     Menu m;
     CHECK(!m.input(kPlus, true).closed && !m.open() && !m.holdsPads());
@@ -65,7 +90,7 @@ static void QuickButtons() {
     m.input(1u << 19, true);
     m.input(0, true);
     m.input(1u << 15, true);
-    CHECK(m.row() == Dynamic && m.input(1u << 16, true).change == -1);
+    CHECK(m.row() == FpsLock && m.input(1u << 16, true).change == -1);
     m.input(0, true);
     CHECK(m.input(kB, true).closed && !m.open() && m.holdsPads());  // the game does not see that B
     m.input(kB | 1u << 20, true);
@@ -94,15 +119,15 @@ int main(int, char** argv) {
 
     Canvas c = menu;
     SettingsScreen(c, small, big,
-                   {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
+                   {{"Tampilkan FPS", "Hidup"}, {"Kunci FPS", "Mati"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
                     {"Resolusi docked", "1080p"}, {"Kamera kiri-kanan", "Normal"}, {"Kamera atas-bawah", "Normal"},
-                    {"Musik menu", "Hidup"}, {"Kembali", ""}},
+                    {"Getaran", "Hidup"}, {"Kekuatan getaran", "50%"}, {"Musik menu", "Hidup"}, {"Kembali", ""}},
                    1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
     Save(c, out + "/settings.ppm");
     Canvas quick;
     QuickScreen(quick, small, big,
-                {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
-                 {"Resolusi docked", "1080p"}, {"Tutup", ""}},
+                {{"Tampilkan FPS", "Hidup"}, {"Kunci FPS", "Mati"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
+                 {"Resolusi docked", "1080p"}, {"Getaran", "Hidup"}, {"Kekuatan getaran", "50%"}, {"Tutup", ""}},
                 1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
     CHECK(quick.width == kQuickWidth && quick.height == kQuickHeight);
     Save(quick, out + "/quick.ppm");

@@ -53,3 +53,6 @@ __pycache__/
 # Gambar dan musik menu awal (bahan milik pihak lain), dan token update
 main-menu*
 update.ini
+
+# pemain: berkas save ekspor Wii
+savegame*.bin
