@@ -14,7 +14,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include "lean/guest_map.inc"
 
 static uint64_t g_hash;
 static bool g_show = false;  // (one function named: print everything it left)
@@ -100,7 +99,6 @@ int main(int argc, char** argv) {
     const uint64_t seed = std::strtoull(argv[2], nullptr, 0);
     const char* only = argc > 3 ? argv[3] : nullptr;
     Boot();
-    if (Lean::FindMemory() == 0) return 2;
     g_show = only && std::strcmp(only, "-");
     const int slice = argc > 5 ? std::atoi(argv[4]) : 0, slices = argc > 5 ? std::atoi(argv[5]) : 1;
     int index = 0;

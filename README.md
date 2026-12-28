@@ -99,12 +99,12 @@ Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
 **Settings**, **Update game**, **Exit** (tombol atau layar sentuh).
 
 - **Settings** disimpan di `sdmc:/switch/basara3-nx/settings.ini`: penghitung
-  FPS, kunci FPS (mati/otomatis/30/60), resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
+  FPS, resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
   docked (1080p/900p/720p/540p), getaran (hidup/mati) dan kekuatannya
   (25/50/75/100%), arah kamera, musik menu. Clock Switch tidak
   pernah diubah oleh game.
 - **Di dalam game, tekan + dan − bersamaan** untuk membuka menu port:
-  penghitung FPS, kunci FPS, resolusi dinamis, resolusi handheld dan docked,
+  penghitung FPS, resolusi dinamis, resolusi handheld dan docked,
   getaran. Atas/bawah
   memilih, kiri/kanan atau A mengubah, B atau + dan − lagi menutup. Perubahan
   langsung terlihat dan tersimpan saat menu ditutup. Game tetap berjalan di

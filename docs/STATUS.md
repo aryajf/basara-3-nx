@@ -777,8 +777,16 @@ Temuan:
 - **PGO build 20-31 tidak pernah terpakai**: `.gcda` tanpa ringkasan diabaikan GCC tanpa peringatan. `tools/profile-summary.py` menambahkannya; build sekarang gagal bila tidak ada fungsi `.text.hot`.
 - Sampel thread game: 55% jatuh di instruksi baca (porsi statis 15%); alamat host diambil dari tabel, jadi setiap baca menunggu baca lain dulu.
 
-Build 33 (dirilis sebagai v0.1.2):
+Build 33 (dicabut, lihat di bawah):
 - Alamat host = konstanta + alamat guest untuk seluruh jendela 0x80000000-0x9FFFFFFF (satu blok 512 MB, `--wrap=aligned_alloc`), satu perbandingan untuk cek. Di shard panas, baca tabel 6770 → 97. Salah pointer ke celah dibaca nol, tidak mematikan game. Uji `lean-shards` lolos.
 - PGO dilatih ulang: 1222 fungsi panas.
 - Kunci FPS **Otomatis**: 60, turun ke 30 rata saat adegan berat.
 - Uji PC: main acak 1100 detik tanpa macet/crash; mode otomatis 250 detik berpindah 30/60 dengan benar. Perbandingan kecepatan PC tidak konklusif (adegan menyimpang; qemu tidak meniru latensi memori). **Belum diukur di Switch.**
+
+## v0.1.2 (28 Desember 2026): kembali ke v0.1.1
+
+Atas permintaan pengguna, kode kembali ke v0.1.1 dan hanya tiga hal yang dibawa:
+getaran, splash yang selesai sebelum pesan simpanan, dan Sinkron Data (build 26-31).
+Dicabut: kunci FPS, akses memori satu blok, dan PGO yang benar-benar aktif (build
+33; kodenya masih di commit 2035f1e). Kode terjemahan dikompilasi seperti v0.1.1:
+profil PGO tanpa ringkasan, yang diabaikan GCC.

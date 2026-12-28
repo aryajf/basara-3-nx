@@ -111,7 +111,6 @@ void LoadSettings() {
         b3quick::Known(b3quick::kHandheld, std::atoi(b3release::Setting(text, "resolution_handheld").c_str()));
     g_settings.dockedLines =
         b3quick::Known(b3quick::kDocked, std::atoi(b3release::Setting(text, "resolution_docked").c_str()));
-    g_settings.fpsLock = b3quick::Known(b3quick::kFpsLock, std::atoi(b3release::Setting(text, "fps_lock").c_str()));
     read("rumble", g_settings.rumble);
     const int strength = std::atoi(b3release::Setting(text, "rumble_strength").c_str());
     if (strength != 0) {  // (none written yet: the default stays)
@@ -126,10 +125,10 @@ void SaveSettings() {
     if (FILE* f = std::fopen(WIINX_GAME_PATH("settings.ini"), "wb")) {
         std::fprintf(f,
                      "fps_counter=%d\ndynamic_resolution=%d\nresolution_handheld=%d\nresolution_docked=%d\n"
-                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\nrumble=%d\nrumble_strength=%d\nfps_lock=%d\n",
+                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\nrumble=%d\nrumble_strength=%d\n",
                      g_settings.fpsCounter.load(), g_settings.dynamicResolution.load(), g_settings.handheldLines.load(),
                      g_settings.dockedLines.load(), g_settings.cameraXNormal, g_settings.cameraYNormal, g_settings.music,
-                     g_settings.rumble.load(), g_settings.rumblePercent.load(), g_settings.fpsLock.load());
+                     g_settings.rumble.load(), g_settings.rumblePercent.load());
         std::fclose(f);
         fsdevCommitDevice("sdmc");
     }
@@ -139,9 +138,7 @@ void SaveSettings() {
 
 std::vector<b3ui::Row> SharedRows() {
     const auto onOff = [](bool v) { return std::string(v ? "Hidup" : "Mati"); };
-    const int lock = g_settings.fpsLock;
     return {{"Tampilkan FPS", onOff(g_settings.fpsCounter)},
-            {"Kunci FPS", lock == 0 ? std::string("Mati") : lock == b3quick::kFpsAuto ? std::string("Otomatis") : std::to_string(lock) + " fps"},
             {"Resolusi dinamis", onOff(g_settings.dynamicResolution)},
             {"Resolusi handheld", std::to_string(g_settings.handheldLines) + "p"},
             {"Resolusi docked", std::to_string(g_settings.dockedLines) + "p"},
@@ -152,7 +149,6 @@ std::vector<b3ui::Row> SharedRows() {
 void ChangeShared(int item, int by) {
     switch (item) {
     case b3quick::Fps: g_settings.fpsCounter = !g_settings.fpsCounter; break;
-    case b3quick::FpsLock: g_settings.fpsLock = b3quick::Step(b3quick::kFpsLock, g_settings.fpsLock, by); break;
     case b3quick::Dynamic: g_settings.dynamicResolution = !g_settings.dynamicResolution; break;
     // (from the highest down: right goes to the higher one)
     case b3quick::Handheld:
@@ -173,7 +169,6 @@ void ChangeShared(int item, int by) {
 
 const char* NoteFor(int item) {
     switch (item) {
-    case b3quick::FpsLock: return "Mati: ikut game. Otomatis: 60, turun ke 30 yang rata saat adegan berat.";
     case b3quick::Dynamic: return "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.";
     case b3quick::Handheld: return "Dipakai saat Switch di tangan (layar 720p).";
     case b3quick::Docked: return "Dipakai saat Switch di dock (TV 1080p).";
@@ -766,7 +761,6 @@ extern "C" bool WiinxPortMenuInput(uint64_t held) {
             SplashDone("a button");
         }
     }
-    b3::FpsApply();
     b3::SyncSaveApply();
     const b3quick::Turn turn = g_quick.menu.input(held, !g_splash.active.load());
     if (turn.change != 0) {
