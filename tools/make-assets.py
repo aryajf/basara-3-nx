@@ -9,9 +9,10 @@ committed). Writes into <game>/assets/ the pictures the natives draw, into
 <repo>/switch/basara3-nx/icon.jpg. Without the pictures it writes an empty
 table: the game then starts straight away, as before.
 
-Needs python3-pil (apt), fonts-dejavu-core.
+Needs python3-pil (apt), fonts-dejavu-core, fonts-noto-cjk.
 """
 import hashlib
+import multiprocessing
 import os
 import re
 import shutil
@@ -44,6 +45,7 @@ SERIF_FONTS = {  # (the build PC's Georgia when it has it)
     for name, windows, dejavu in (("plain", "georgia", ""), ("bold", "georgiab", "-Bold"),
                                   ("italic", "georgiai", "-Italic"), ("bolditalic", "georgiaz", "-BoldItalic"))
 }
+CJK = "/usr/share/fonts/opentype/noto/NotoS%sCJK-%s.ttc"  # (its first face is the Japanese one)
 HAND_FONTS = ["/mnt/c/Windows/Fonts/Inkfree.ttf"] + FONTS
 
 
@@ -175,7 +177,12 @@ BAR = (80, 649, 1196, 671)  # left tip, top, right tip, bottom
 GOLD = (222, 190, 134)
 CREAM = (246, 228, 192)
 NAVY = (12, 10, 38)
-TIP = ["Kumpulkan item dan tingkatkan karaktermu", "untuk menghadapi tantangan yang lebih sulit."]
+TIPS = [  # a splash for each language, in the order of native/basara3_text.inc
+    ["Collect items and strengthen your character", "to face tougher challenges."],
+    ["Kumpulkan item dan tingkatkan karaktermu", "untuk menghadapi tantangan yang lebih sulit."],
+    ["アイテムを集めて武将を鍛え、", "さらなる強敵に挑みましょう。"],
+    ["Собирайте предметы и развивайте персонажа,", "чтобы справиться с более трудными боями."],
+]
 SS = 2  # everything is drawn this many times larger, then brought down
 
 
@@ -216,7 +223,8 @@ def sakura(layer, cx, cy, r, colour=(252, 240, 238), heart=(226, 182, 110)):
 
 def words(layer, at, text, name, size, colour, anchor="ls"):
     """Lettering with a soft dark shadow under it."""
-    f = font(SERIF_FONTS[name], size * SS)
+    japanese = any(ord(ch) >= 0x2E80 for ch in text)
+    f = font([CJK % ("erif", "Regular")] if japanese else SERIF_FONTS[name], size * SS)
     xy = (at[0] * SS, at[1] * SS)
     shadow = Image.new("RGBA", layer.size, (0, 0, 0, 0))
     ImageDraw.Draw(shadow).text((xy[0] + SS, xy[1] + 2 * SS), text, font=f, fill=(6, 4, 20, 230), anchor=anchor,
@@ -238,10 +246,8 @@ def shade():
     return mask
 
 
-def loading_screen(art):
-    """(the picture with an empty bar, the strip of it with the bar full)"""
-    art = art.copy()
-    art.paste(Image.new("RGB", SCREEN, NAVY), (0, 0), shade())
+def loading_screen(art, tip):
+    """(the picture, darkened, with an empty bar; the strip of it with the bar full)"""
     big = (SCREEN[0] * SS, SCREEN[1] * SS)
     layer = Image.new("RGBA", big, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -252,7 +258,7 @@ def loading_screen(art):
     words(layer, (88, 559), "Game Tips", "italic", 25, CREAM)
     d.line(scaled([(86, 569), (398, 569)]), fill=GOLD + (230,), width=SS)
     diamond(d, 403, 569, 4, outline=GOLD + (230,))
-    for i, line in enumerate(TIP):
+    for i, line in enumerate(tip):
         words(layer, (88, 592 + 21 * i), line, "plain", 16, (244, 240, 248))
     words(layer, (1232, 637), "Now Loading...", "bolditalic", 34, (255, 255, 255), anchor="rs")
     # the bar: its bed, its gold edge, the ornament at its left, the flower at its right
@@ -296,21 +302,26 @@ def loading_screen(art):
     return over(empty), over(full).crop(STRIP)
 
 
-def atlas(size, faces=FONTS):
-    """ASCII 32..126 as alpha glyphs: header, 95 records, pixels."""
+def atlas(size, faces=FONTS, more=""):
+    """ASCII 32..126 and the characters of `more` as alpha glyphs: header, records, pixels."""
     f = font(faces, size)
+    japanese = font([CJK % ("ans", "Bold")], size) if more else None
     ascent, descent = f.getmetrics()
     records, pixels = [], bytearray()
-    for code in range(32, 127):
+    codes = list(range(32, 127)) + sorted({ord(ch) for ch in more if ord(ch) > 126})
+    for code in codes:
         ch = chr(code)
-        left, top, right, bottom = f.getbbox(ch)
+        face = japanese if code >= 0x2E80 else f
+        # (from the baseline, the same for both faces)
+        left, top, right, bottom = face.getbbox(ch, anchor="ls")
         w, h = max(right - left, 0), max(bottom - top, 0)
-        records.append(struct.pack("<hhhhHHI", w, h, left, top, int(round(f.getlength(ch))), 0, len(pixels)))
+        records.append(struct.pack("<hhhhHHII", w, h, left, top + ascent, int(round(face.getlength(ch))), 0,
+                                   len(pixels), code))
         if w and h:
             g = Image.new("L", (w, h), 0)
-            ImageDraw.Draw(g).text((-left, -top), ch, font=f, fill=255)
+            ImageDraw.Draw(g).text((-left, -top), ch, font=face, fill=255, anchor="ls")
             pixels += g.tobytes()
-    return struct.pack("<HH", ascent + descent, ascent) + b"".join(records) + bytes(pixels)
+    return struct.pack("<HHHH", ascent + descent, ascent, len(codes), 0) + b"".join(records) + bytes(pixels)
 
 
 def nro_version(repo):
@@ -326,6 +337,22 @@ def main():
     version = nro_version(repo)
     menu_src, music_src, cover_src, splash_src = (
         os.path.join(repo, n) for n in ("main-menu.webp", "main-menu.mp3", "cover-art.webp", "splashscreen.jpg"))
+    # nothing it is made from changed: nothing to do (the pictures take a minute)
+    seed = os.path.join(repo, "testing_logs", "seed-shaders.pack")
+    target = os.path.join(game, "native", "basara3_assets.cpp")
+    icon = os.path.join(repo, "switch/basara3-nx/icon.jpg")
+    made = hashlib.sha256(version.encode())
+    for path in (__file__, os.path.join(repo, "switch/basara3-nx/native/basara3_text.inc"), menu_src, music_src,
+                 cover_src, splash_src, seed):
+        made.update(open(path, "rb").read() if os.path.exists(path) else b"-")
+        made.update(b"|")
+    stamp = os.path.join(out, "made-from")
+    if (os.path.exists(stamp) and open(stamp).read() == made.hexdigest() and os.path.exists(target)
+            and (os.path.exists(icon) or not os.path.exists(cover_src))):
+        print("   aset: tidak berubah")
+        return
+    if os.path.exists(stamp):
+        os.remove(stamp)
     blobs = {}
 
     def jpeg(name, img):
@@ -356,8 +383,12 @@ def main():
         w, h = art.size
         cw, ch = (w, w * 9 // 16) if w * 9 <= h * 16 else (h * 16 // 9, h)
         x, y = (w - cw) // 2, (h - ch) * (1 if own else 2) // 4
-        screen, full = loading_screen(art.crop((x, y, x + cw, y + ch)).resize(SCREEN, Image.LANCZOS))
-        blobs["splash"] = jpeg("splash.jpg", screen)
+        art = art.crop((x, y, x + cw, y + ch)).resize(SCREEN, Image.LANCZOS)
+        art.paste(Image.new("RGB", SCREEN, NAVY), (0, 0), shade())
+        with multiprocessing.Pool(len(TIPS)) as pool:
+            drawn = pool.starmap(loading_screen, [(art, tip) for tip in TIPS])
+        for i, (screen, full) in enumerate(drawn):
+            blobs["splash%d" % i] = jpeg("splash%d.jpg" % i, screen)
         blobs["splashfill"] = jpeg("splashfill.jpg", full)
     if os.path.exists(cover_src):
         cover = Image.open(cover_src).convert("RGB")
@@ -366,14 +397,14 @@ def main():
         icon = cover.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
         icon.resize((256, 256), Image.LANCZOS).save(
             os.path.join(repo, "switch/basara3-nx/icon.jpg"), "JPEG", quality=92, progressive=False)
-    for name, size, faces in (("font_small", 24, FONTS), ("font_big", 36, FONTS),
-                              ("font_splash", 19, SERIF_FONTS["bold"])):
+    texts = open(os.path.join(repo, "switch/basara3-nx/native/basara3_text.inc"), encoding="utf-8").read()
+    for name, size, faces, more in (("font_small", 24, FONTS, texts), ("font_big", 36, FONTS, texts),
+                                    ("font_splash", 19, SERIF_FONTS["bold"], "")):
         path = os.path.join(out, name + ".bin")
-        open(path, "wb").write(atlas(size, faces))
+        open(path, "wb").write(atlas(size, faces, more))
         blobs[name] = path
 
     # shaders compiled in earlier runs (tools/merge-shader-packs.py), when there
-    seed = os.path.join(repo, "testing_logs", "seed-shaders.pack")
     if os.path.exists(seed):
         path = os.path.join(out, "seed.pack")
         shutil.copyfile(seed, path)
@@ -382,7 +413,7 @@ def main():
     # The table. The digest of each file is written into the source, so a changed
     # picture is compiled in again.
     lines = ["// Generated by tools/make-assets.py; not in the repository.", "#include <cstddef>", ""]
-    names = ["menu0", "menu1", "menu2", "menu3", "splash", "splashfill", "music", "font_small", "font_big",
+    names = ["menu0", "menu1", "menu2", "menu3", "splash0", "splash1", "splash2", "splash3", "splashfill", "music", "font_small", "font_big",
              "font_splash", "seed"]
     for name in names:
         path = blobs.get(name)
@@ -397,10 +428,10 @@ def main():
                          '.byte 0\\n.previous\\n");' % (name, name, name, name))
     lines.append('extern "C" const char b3_version[] = "%s";' % version)
     text = "\n".join(lines) + "\n"
-    target = os.path.join(game, "native", "basara3_assets.cpp")
     if not os.path.exists(target) or open(target).read() != text:
         open(target, "w").write(text)
         print("   diperbarui: native/basara3_assets.cpp")
+    open(stamp, "w").write(made.hexdigest())
     print("   aset: versi %s, %s" % (version, ", ".join(n for n in names if n in blobs)))
 
 

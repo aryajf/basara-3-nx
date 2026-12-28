@@ -1,15 +1,18 @@
-// The menu over the running game (+ and - together): what it holds and how the
-// buttons move it. Nothing of the console here, so it is tested on a PC too
+// The settings, in tabs, the same in the start menu and in the menu over the
+// running game (+ and - together): what they hold and how the buttons move them. Nothing of the console here, so it is tested on a PC too
 // (tools/tests/frontend/). Buttons are libnx's HidNpadButton bits.
 #pragma once
 
 #include <cstdint>
+
+#include "basara3_text.inc"
 
 namespace b3quick {
 
 constexpr uint64_t kA = 1u << 0, kB = 1u << 1, kPlus = 1u << 10, kMinus = 1u << 11;
 constexpr uint64_t kLeft = 1u << 12 | 1u << 16, kUp = 1u << 13 | 1u << 17, kRight = 1u << 14 | 1u << 18,
                    kDown = 1u << 15 | 1u << 19;  // (the cross and the left stick)
+constexpr uint64_t kTabLeft = 1u << 6 | 1u << 8, kTabRight = 1u << 7 | 1u << 9;  // L or ZL, R or ZR
 constexpr uint64_t kSticks = 0xFFull << 16;      // both sticks' directions
 constexpr uint64_t kBoth = kPlus | kMinus;
 
@@ -84,7 +87,51 @@ private:
     bool blocked_ = false;
 };
 
-enum Item { Fps, Dynamic, Handheld, Docked, Rumble, Strength, Close, kItems };
+enum Item {
+    Fps, Music,
+    Dynamic, Handheld, Docked,
+    Rumble, Strength, CameraX, CameraY,
+    Health, Basara, Drive, OneHit, Money,
+    Language0, Language1, Language2, Language3,  // (as b3text::kNames)
+    Close,  // the last row of every tab
+};
+
+struct Tab {
+    b3text::Id name;
+    int count;
+    Item items[6];
+};
+constexpr Tab kTabs[] = {
+    {b3text::Id::TabGame, 3, {Fps, Music, Close}},
+    {b3text::Id::TabGraphics, 4, {Dynamic, Handheld, Docked, Close}},
+    {b3text::Id::TabControllers, 5, {Rumble, Strength, CameraX, CameraY, Close}},
+    {b3text::Id::TabCheats, 6, {Health, Basara, Drive, OneHit, Money, Close}},
+    {b3text::Id::TabLanguage, 5, {Language0, Language1, Language2, Language3, Close}},
+};
+constexpr int kTabCount = sizeof(kTabs) / sizeof(kTabs[0]);
+
+// where the player is in them
+struct Place {
+    int tab = 0, row = 0;
+
+    Item item() const { return kTabs[tab].items[row]; }
+
+    // buttons just pressed; the answer: the item changes, back (-1) or on (1)
+    int move(uint64_t down) {
+        const int rows = kTabs[tab].count;
+        if (down & (kTabLeft | kTabRight)) {
+            tab = (tab + (down & kTabLeft ? kTabCount - 1 : 1)) % kTabCount;
+            row = 0;
+        } else if (down & kUp) {
+            row = (row + rows - 1) % rows;
+        } else if (down & kDown) {
+            row = (row + 1) % rows;
+        } else if (item() != Close && (down & (kLeft | kRight | kA))) {
+            return down & kLeft ? -1 : 1;
+        }
+        return 0;
+    }
+};
 
 struct Turn {
     int change = 0;       // the item under the cursor, one place back (-1) or on (1)
@@ -94,7 +141,7 @@ struct Turn {
 class Menu {
 public:
     bool open() const { return open_; }
-    int row() const { return row_; }
+    const Place& place() const { return place_; }
 
     // once a pad read; `allowed`: it may come up now
     Turn input(uint64_t held, bool allowed) {
@@ -108,18 +155,12 @@ public:
             }
             if (pair && allowed) {
                 open_ = true;
-                row_ = 0;
+                place_.row = 0;  // (the tab stays the one of last time)
             }
             return turn;
         }
-        if (down & kUp) {
-            row_ = (row_ + kItems - 1) % kItems;
-        } else if (down & kDown) {
-            row_ = (row_ + 1) % kItems;
-        } else if (row_ != Close && (down & (kLeft | kRight | kA))) {
-            turn.change = down & kLeft ? -1 : 1;
-        }
-        if (pair || (down & kB) || (row_ == Close && (down & kA))) {
+        turn.change = place_.move(down);
+        if (pair || (down & kB) || (place_.item() == Close && (down & kA))) {
             open_ = false;
             letGo_ = true;
             turn.closed = true;
@@ -132,7 +173,7 @@ public:
 
 private:
     bool open_ = false, letGo_ = false;
-    int row_ = 0;
+    Place place_;
     uint64_t before_ = 0;
 };
 

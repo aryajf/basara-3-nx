@@ -32,6 +32,9 @@ extern "C" char** __system_argv;
 namespace b3 {
 namespace {
 
+using T = b3text::Id;
+using b3text::Fill;
+
 constexpr const char* kRepo = "aryajf/basara-3-nx";
 
 std::mutex g_lock;
@@ -169,7 +172,7 @@ void Check(std::string current) {
     Network net;
     if (!net.curl) {
         SwitchBootLogExternal("[update] the network would not start");
-        Set(UpdatePhase::Failed, "Jaringan tidak bisa dimulai. Pastikan WiFi menyala, lalu coba lagi.");
+        Set(UpdatePhase::Failed, Say(T::NoNetwork));
         return;
     }
     std::string body, error;
@@ -182,27 +185,27 @@ void Check(std::string current) {
         return;
     }
     if (status == 0) {
-        Set(UpdatePhase::Failed, "Tidak bisa terhubung ke GitHub. Pastikan WiFi menyala.\n(" + error + ")");
+        Set(UpdatePhase::Failed, Fill(Say(T::NoGitHub), {error}));
     } else if (status == 401) {
-        Set(UpdatePhase::Failed, "Token ditolak GitHub (salah atau sudah kedaluwarsa). Perbarui token di update.ini.");
+        Set(UpdatePhase::Failed, Say(T::BadToken));
     } else if (status == 404 && token.empty()) {
-        Set(UpdatePhase::Failed, "Repo public: isi token GitHub di sdmc:/switch/basara3-nx/update.ini");
+        Set(UpdatePhase::Failed, Say(T::NeedToken));
     } else if (status == 404) {
-        Set(UpdatePhase::Failed, "Belum ada release di " + repo + ", atau token tidak diberi akses ke repo itu.");
+        Set(UpdatePhase::Failed, Fill(Say(T::NoRelease), {repo}));
     } else if (status != 200) {
-        Set(UpdatePhase::Failed, "GitHub menjawab HTTP " + std::to_string(status) + ". Coba lagi nanti.");
+        Set(UpdatePhase::Failed, Fill(Say(T::HttpError), {std::to_string(status)}));
     } else {
         b3release::Release release;
         if (!b3release::Read(body, release)) {
-            Set(UpdatePhase::Failed, "Jawaban GitHub tidak bisa dibaca.");
+            Set(UpdatePhase::Failed, Say(T::BadAnswer));
         } else if (!b3release::Newer(release.tag, current)) {
-            Set(UpdatePhase::UpToDate, "Sudah versi terbaru: v" + current + " (release terbaru " + release.tag + ").");
+            Set(UpdatePhase::UpToDate, Fill(Say(T::UpToDate), {current, release.tag}));
         } else if (release.assetUrl.empty()) {
-            Set(UpdatePhase::Failed, "Release " + release.tag + " tidak berisi file .nro.");
+            Set(UpdatePhase::Failed, Fill(Say(T::NoNro), {release.tag}));
         } else {
             g_release = release;
-            Set(UpdatePhase::Available, "Versi baru tersedia: " + release.tag + " (terpasang v" + current + "), " +
-                                            std::to_string(release.size / (1024 * 1024)) + " MB.\nPasang sekarang?");
+            Set(UpdatePhase::Available, Fill(Say(T::Available), {release.tag, current,
+                                                                std::to_string(release.size / (1024 * 1024))}));
         }
     }
 }
@@ -210,7 +213,7 @@ void Check(std::string current) {
 bool Matches(const std::string& path, const b3release::Release& release, std::string& why) {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
-        why = "file unduhan tidak bisa dibuka";
+        why = Say(T::WhyOpen);
         return false;
     }
     std::vector<unsigned char> buffer(1024 * 1024);
@@ -234,11 +237,11 @@ bool Matches(const std::string& path, const b3release::Release& release, std::st
         std::snprintf(text + i * 2, 3, "%02x", hash[i]);
     }
     if (total != release.size) {
-        why = "ukuran file tidak sama";
+        why = Say(T::WhySize);
     } else if (!magic) {
-        why = "bukan file NRO";
+        why = Say(T::WhyNro);
     } else if (!release.sha256.empty() && release.sha256 != text) {
-        why = "checksum tidak sama";
+        why = Say(T::WhySum);
     } else {
         return true;
     }
@@ -248,11 +251,11 @@ bool Matches(const std::string& path, const b3release::Release& release, std::st
 void Install() {
     const std::string self = SelfPath(), fresh = self + ".new", old = self + ".bak";
     const std::string token = b3release::Setting(ReadFile(WIINX_GAME_PATH("update.ini")), "token");
-    Set(UpdatePhase::Downloading, "Mengunduh " + g_release.tag + "... Jangan matikan Switch.", 0);
+    Set(UpdatePhase::Downloading, Fill(Say(T::Downloading), {g_release.tag}), 0);
     Network net;
     FILE* f = std::fopen(fresh.c_str(), "wb");
     if (f == nullptr) {
-        Set(UpdatePhase::Failed, "Tidak bisa menulis ke kartu SD.");
+        Set(UpdatePhase::Failed, Say(T::NoWrite));
         return;
     }
     std::setvbuf(f, nullptr, _IOFBF, 1024 * 1024);
@@ -265,14 +268,14 @@ void Install() {
         return;
     }
     if (status != 200 || !written) {
-        why = status != 200 ? "unduhan gagal (HTTP " + std::to_string(status) + " " + error + ")" : "kartu SD penuh?";
+        why = status != 200 ? Fill(Say(T::WhyDownload), {std::to_string(status), error}) : Say(T::WhyFull);
     } else if (Matches(fresh, g_release, why)) {
         std::remove(old.c_str());
         if (std::rename(self.c_str(), old.c_str()) != 0 && access(self.c_str(), F_OK) == 0) {
-            why = "NRO lama tidak bisa dipindahkan";
+            why = Say(T::WhyOld);
         } else if (std::rename(fresh.c_str(), self.c_str()) != 0) {
             std::rename(old.c_str(), self.c_str());
-            why = "NRO baru tidak bisa dipasang";
+            why = Say(T::WhyNew);
         }
     }
     fsdevCommitDevice("sdmc");
@@ -280,10 +283,10 @@ void Install() {
     std::snprintf(line, sizeof(line), "[update] install %s: %s", g_release.tag.c_str(), why.empty() ? "ok" : why.c_str());
     SwitchBootLogExternal(line);
     if (why.empty()) {
-        Set(UpdatePhase::Installed, "Versi " + g_release.tag + " terpasang.");
+        Set(UpdatePhase::Installed, Fill(Say(T::Installed), {g_release.tag}));
     } else {
         std::remove(fresh.c_str());
-        Set(UpdatePhase::Failed, "Update gagal: " + why + ".\nVersi lama tetap dipakai.");
+        Set(UpdatePhase::Failed, Fill(Say(T::UpdateFailed), {why}));
     }
 }
 
@@ -314,16 +317,16 @@ void Show(UpdatePhase phase, const std::string& message) {
 
 void UpdateCheck(const char* currentVersion) {
     const std::string current = currentVersion;
-    Show(UpdatePhase::Checking, "Memeriksa versi terbaru...");
+    Show(UpdatePhase::Checking, Say(T::Checking));
     if (!Start([current] { Check(current); })) {
-        Show(UpdatePhase::Failed, "Pemeriksaan sebelumnya masih menunggu jaringan. Coba lagi sebentar lagi.");
+        Show(UpdatePhase::Failed, Say(T::StillChecking));
     }
 }
 
 void UpdateInstall() {
-    Show(UpdatePhase::Downloading, "Menyiapkan unduhan...");
+    Show(UpdatePhase::Downloading, Say(T::Preparing));
     if (!Start([] { Install(); })) {
-        Show(UpdatePhase::Failed, "Jaringan masih sibuk. Coba lagi sebentar lagi.");
+        Show(UpdatePhase::Failed, Say(T::StillBusy));
     }
 }
 

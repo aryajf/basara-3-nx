@@ -98,17 +98,23 @@ Fakta disc dan executable: [docs/FACTS.md](docs/FACTS.md).
 Saat dibuka, port menampilkan menunya sendiri dengan musik: **Start game**,
 **Settings**, **Update game**, **Exit** (tombol atau layar sentuh).
 
-- **Settings** disimpan di `sdmc:/switch/basara3-nx/settings.ini`: penghitung
-  FPS, resolusi dinamis, resolusi handheld (720p/630p/540p/480p), resolusi
-  docked (1080p/900p/720p/540p), getaran (hidup/mati) dan kekuatannya
-  (25/50/75/100%), arah kamera, musik menu. Clock Switch tidak
-  pernah diubah oleh game.
-- **Di dalam game, tekan + dan − bersamaan** untuk membuka menu port:
-  penghitung FPS, resolusi dinamis, resolusi handheld dan docked,
-  getaran. Atas/bawah
-  memilih, kiri/kanan atau A mengubah, B atau + dan − lagi menutup. Perubahan
-  langsung terlihat dan tersimpan saat menu ditutup. Game tetap berjalan di
-  belakangnya tanpa menerima tombol, jadi jeda dulu kalau sedang bertarung.
+- **Settings** terbagi dalam tab, pindah dengan **L/R** (atau ZL/ZR), dan disimpan
+  di `sdmc:/switch/basara3-nx/settings.ini`:
+  - **Game**: penghitung FPS, musik menu.
+  - **Graphics**: resolusi dinamis, resolusi handheld (720p/630p/540p/480p) dan
+    docked (1080p/900p/720p/540p).
+  - **Controllers**: getaran dan kekuatannya (25/50/75/100%), arah kamera.
+  - **Cheats** (semuanya mati di awal): nyawa tidak berkurang, gauge Basara penuh,
+    Sengoku Drive penuh, sekali pukul kalah, uang x10. Hanya untuk pemain. Uang
+    ikut tersimpan di save, jadi cadangkan save dulu bila ragu.
+  - **Languages**: English (bawaan), Indonesia, 日本語, Русский. Hanya untuk layar
+    milik port; game-nya sendiri tetap berbahasa Jepang.
+
+  Clock Switch tidak diubah oleh port; atur lewat sys-clk atau Horizon-OC.
+- **Di dalam game, tekan + dan − bersamaan** untuk membuka menu port dengan tab
+  yang sama. Atas/bawah memilih, kiri/kanan atau A mengubah, B atau + dan − lagi
+  menutup. Perubahan langsung terlihat dan tersimpan saat menu ditutup. Game tetap
+  berjalan di belakang menu, tanpa tombol.
 - **Start game** menampilkan splash dengan bar muat sampai layar tali Wii Remote
   lewat (A untuk layar itu ditekan otomatis). Pesan save sesudahnya tampil
   seperti biasa dan dijawab sendiri oleh pemain.

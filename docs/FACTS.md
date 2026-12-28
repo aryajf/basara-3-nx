@@ -126,6 +126,20 @@ PC, build 14): menu 60, pertempuran cerita `st030` dengan dua tokoh 29,97.
 - Fungsi matriks SDK `PSMTX*` dan pasangan `805F8890`, `805FB8D0`, `805FBFD0`, `805FC470`,
   `805FE540`, `805FEA20`, `80600420` adalah kode terpanas di pertempuran (uji 14).
 
+## Pemain, nyawa, uang (untuk cheat)
+
+Petunjuk awalnya kode Gecko komunitas untuk S3HJ08 (forum WiiRd, topik 9022),
+lalu dibaca ulang di DOL:
+
+| Apa | Di mana |
+|---|---|
+| Manajer game | `[0x808F3498]` (r13 - 28808); status pemain 1/2 di +0x230/+0x234 |
+| Status karakter | +0x1C0 badan, +0x204 nyawa, +0x208 nyawa maks, +0x220 gauge Basara, +0x224 maksnya |
+| Badan karakter | +0x8B0 status, +0x14A0 gauge Sengoku Drive (penuh 10000) |
+| Terima kerusakan | `0x801291C0`(badan, info): info +4 jumlah (float), +0x20/+0x24 penyerang |
+| Setter nyawa | `0x80149F30`(status, nilai); -1 = kalah |
+| Tambah uang | `0x800F1E98`(manajer, jumlah, dihitung sebagai pendapatan), batas 9.999.999 |
+
 ## Belum diketahui
 
 - Controller: Wii Remote + Nunchuk pasti. Classic Controller sangat mungkin:

@@ -35,7 +35,10 @@ B3_ASSET(b3_menu0);
 B3_ASSET(b3_menu1);
 B3_ASSET(b3_menu2);
 B3_ASSET(b3_menu3);
-B3_ASSET(b3_splash);
+B3_ASSET(b3_splash0);  // a picture for each language: the tip is in it
+B3_ASSET(b3_splash1);
+B3_ASSET(b3_splash2);
+B3_ASSET(b3_splash3);
 B3_ASSET(b3_splashfill);
 B3_ASSET(b3_font_splash);
 B3_ASSET(b3_seed);
@@ -52,6 +55,8 @@ Settings g_settings;
 namespace {
 
 using b3::g_settings;
+using b3::Say;
+using T = b3text::Id;
 using b3ui::Canvas;
 using b3ui::Font;
 
@@ -72,11 +77,20 @@ void CloseMenuFrame() {
     }
 }
 
+bool LoadSplash(Canvas& into) {
+    switch (g_settings.language) {
+    case 1: return b3ui::LoadJpeg(into, b3_splash1, B3_SIZE(b3_splash1));
+    case 2: return b3ui::LoadJpeg(into, b3_splash2, B3_SIZE(b3_splash2));
+    case 3: return b3ui::LoadJpeg(into, b3_splash3, B3_SIZE(b3_splash3));
+    default: return b3ui::LoadJpeg(into, b3_splash0, B3_SIZE(b3_splash0));
+    }
+}
+
 // the splash with its bar at `permille`, whole, into `into`; false without the pictures
 bool DrawSplash(b3ui::Canvas& into, int permille) {
     b3ui::Canvas full, strip;
     b3ui::Font font;
-    if (!b3ui::LoadJpeg(into, b3_splash, B3_SIZE(b3_splash)) ||
+    if (!LoadSplash(into) ||
         !b3ui::LoadJpeg(full, b3_splashfill, B3_SIZE(b3_splashfill)) ||
         !font.load(b3_font_splash, B3_SIZE(b3_font_splash)) ||
         !b3ui::LoadStrip(strip, into, full, font, permille)) {
@@ -111,6 +125,7 @@ void LoadSettings() {
         b3quick::Known(b3quick::kHandheld, std::atoi(b3release::Setting(text, "resolution_handheld").c_str()));
     g_settings.dockedLines =
         b3quick::Known(b3quick::kDocked, std::atoi(b3release::Setting(text, "resolution_docked").c_str()));
+    g_settings.language = b3text::Language(b3release::Setting(text, "language"));
     read("rumble", g_settings.rumble);
     const int strength = std::atoi(b3release::Setting(text, "rumble_strength").c_str());
     if (strength != 0) {  // (none written yet: the default stays)
@@ -119,16 +134,25 @@ void LoadSettings() {
     read("camera_x_normal", g_settings.cameraXNormal);
     read("camera_y_normal", g_settings.cameraYNormal);
     read("menu_music", g_settings.music);
+    read("cheat_health", g_settings.cheatHealth);
+    read("cheat_basara", g_settings.cheatBasara);
+    read("cheat_drive", g_settings.cheatDrive);
+    read("cheat_one_hit", g_settings.cheatOneHit);
+    read("cheat_money", g_settings.cheatMoney);
 }
 
 void SaveSettings() {
     if (FILE* f = std::fopen(WIINX_GAME_PATH("settings.ini"), "wb")) {
         std::fprintf(f,
                      "fps_counter=%d\ndynamic_resolution=%d\nresolution_handheld=%d\nresolution_docked=%d\n"
-                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\nrumble=%d\nrumble_strength=%d\n",
+                     "camera_x_normal=%d\ncamera_y_normal=%d\nmenu_music=%d\nrumble=%d\nrumble_strength=%d\n"
+                     "cheat_health=%d\ncheat_basara=%d\ncheat_drive=%d\ncheat_one_hit=%d\ncheat_money=%d\n"
+                     "language=%s\n",
                      g_settings.fpsCounter.load(), g_settings.dynamicResolution.load(), g_settings.handheldLines.load(),
-                     g_settings.dockedLines.load(), g_settings.cameraXNormal, g_settings.cameraYNormal, g_settings.music,
-                     g_settings.rumble.load(), g_settings.rumblePercent.load());
+                     g_settings.dockedLines.load(), g_settings.cameraXNormal.load(), g_settings.cameraYNormal.load(),
+                     g_settings.music.load(), g_settings.rumble.load(), g_settings.rumblePercent.load(),
+                     g_settings.cheatHealth.load(), g_settings.cheatBasara.load(), g_settings.cheatDrive.load(),
+                     g_settings.cheatOneHit.load(), g_settings.cheatMoney.load(), b3text::kCodes[g_settings.language]);
         std::fclose(f);
         fsdevCommitDevice("sdmc");
     }
@@ -136,43 +160,102 @@ void SaveSettings() {
 
 // ---------- the choices that the start menu and the menu over the game share
 
-std::vector<b3ui::Row> SharedRows() {
-    const auto onOff = [](bool v) { return std::string(v ? "Hidup" : "Mati"); };
-    return {{"Tampilkan FPS", onOff(g_settings.fpsCounter)},
-            {"Resolusi dinamis", onOff(g_settings.dynamicResolution)},
-            {"Resolusi handheld", std::to_string(g_settings.handheldLines) + "p"},
-            {"Resolusi docked", std::to_string(g_settings.dockedLines) + "p"},
-            {"Getaran", onOff(g_settings.rumble)},
-            {"Kekuatan getaran", std::to_string(g_settings.rumblePercent) + "%"}};
+std::vector<std::string> TabNames() {
+    std::vector<std::string> names;
+    for (const b3quick::Tab& tab : b3quick::kTabs) {
+        names.push_back(Say(tab.name));
+    }
+    return names;
 }
 
-void ChangeShared(int item, int by) {
+b3ui::Row RowFor(b3quick::Item item, T close) {
+    const auto onOff = [](bool v) { return std::string(Say(v ? T::On : T::Off)); };
+    const auto camera = [](bool v) { return std::string(Say(v ? T::Normal : T::Inverted)); };
     switch (item) {
-    case b3quick::Fps: g_settings.fpsCounter = !g_settings.fpsCounter; break;
-    case b3quick::Dynamic: g_settings.dynamicResolution = !g_settings.dynamicResolution; break;
+    case b3quick::Fps: return {Say(T::Fps), onOff(g_settings.fpsCounter)};
+    case b3quick::Music: return {Say(T::Music), onOff(g_settings.music)};
+    case b3quick::Dynamic: return {Say(T::Dynamic), onOff(g_settings.dynamicResolution)};
+    case b3quick::Handheld: return {Say(T::Handheld), std::to_string(g_settings.handheldLines) + "p"};
+    case b3quick::Docked: return {Say(T::Docked), std::to_string(g_settings.dockedLines) + "p"};
+    case b3quick::Rumble: return {Say(T::Rumble), onOff(g_settings.rumble)};
+    case b3quick::Strength: return {Say(T::Strength), std::to_string(g_settings.rumblePercent) + "%"};
+    case b3quick::CameraX: return {Say(T::CameraX), camera(g_settings.cameraXNormal)};
+    case b3quick::CameraY: return {Say(T::CameraY), camera(g_settings.cameraYNormal)};
+    case b3quick::Health: return {Say(T::Health), onOff(g_settings.cheatHealth)};
+    case b3quick::Basara: return {Say(T::Basara), onOff(g_settings.cheatBasara)};
+    case b3quick::Drive: return {Say(T::Drive), onOff(g_settings.cheatDrive)};
+    case b3quick::OneHit: return {Say(T::OneHit), onOff(g_settings.cheatOneHit)};
+    case b3quick::Money: return {Say(T::Money), onOff(g_settings.cheatMoney)};
+    case b3quick::Language0:
+    case b3quick::Language1:
+    case b3quick::Language2:
+    case b3quick::Language3: {
+        const int which = item - b3quick::Language0;
+        return {b3text::kNames[which], which == g_settings.language ? Say(T::Selected) : ""};
+    }
+    case b3quick::Close: break;
+    }
+    return {Say(close), ""};
+}
+
+std::vector<b3ui::Row> RowsOf(int tab, T close) {
+    std::vector<b3ui::Row> rows;
+    for (int i = 0; i < b3quick::kTabs[tab].count; ++i) {
+        rows.push_back(RowFor(b3quick::kTabs[tab].items[i], close));
+    }
+    return rows;
+}
+
+void Change(b3quick::Item item, int by) {
+    const auto turn = [](std::atomic<bool>& value) { value = !value; };
+    switch (item) {
+    case b3quick::Fps: turn(g_settings.fpsCounter); break;
+    case b3quick::Music: turn(g_settings.music); break;
+    case b3quick::Dynamic: turn(g_settings.dynamicResolution); break;
     // (from the highest down: right goes to the higher one)
     case b3quick::Handheld:
         g_settings.handheldLines = b3quick::Step(b3quick::kHandheld, g_settings.handheldLines, -by);
         break;
     case b3quick::Docked: g_settings.dockedLines = b3quick::Step(b3quick::kDocked, g_settings.dockedLines, -by); break;
     case b3quick::Rumble:
-        g_settings.rumble = !g_settings.rumble;
+        turn(g_settings.rumble);
         b3::RumbleRefresh();
         break;
     case b3quick::Strength:  // (from the strongest down, as the heights)
         g_settings.rumblePercent = b3quick::Step(b3quick::kRumble, g_settings.rumblePercent, -by);
         b3::RumbleRefresh();
         break;
-    default: break;
+    case b3quick::CameraX: turn(g_settings.cameraXNormal); break;
+    case b3quick::CameraY: turn(g_settings.cameraYNormal); break;
+    case b3quick::Health: turn(g_settings.cheatHealth); break;
+    case b3quick::Basara: turn(g_settings.cheatBasara); break;
+    case b3quick::Drive: turn(g_settings.cheatDrive); break;
+    case b3quick::OneHit: turn(g_settings.cheatOneHit); break;
+    case b3quick::Money: turn(g_settings.cheatMoney); break;
+    case b3quick::Language0:
+    case b3quick::Language1:
+    case b3quick::Language2:
+    case b3quick::Language3: g_settings.language = item - b3quick::Language0; break;
+    case b3quick::Close: break;
     }
 }
 
-const char* NoteFor(int item) {
+const char* NoteFor(b3quick::Item item, T otherwise) {
     switch (item) {
-    case b3quick::Dynamic: return "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.";
-    case b3quick::Handheld: return "Dipakai saat Switch di tangan (layar 720p).";
-    case b3quick::Docked: return "Dipakai saat Switch di dock (TV 1080p).";
-    default: return nullptr;
+    case b3quick::Music: return Say(T::NoteMusic);
+    case b3quick::Dynamic: return Say(T::NoteDynamic);
+    case b3quick::Handheld: return Say(T::NoteHandheld);
+    case b3quick::Docked: return Say(T::NoteDocked);
+    case b3quick::Health: return Say(T::NoteHealth);
+    case b3quick::Basara:
+    case b3quick::Drive: return Say(T::NoteGauge);
+    case b3quick::OneHit: return Say(T::NoteOneHit);
+    case b3quick::Money: return Say(T::NoteMoney);
+    case b3quick::Language0:
+    case b3quick::Language1:
+    case b3quick::Language2:
+    case b3quick::Language3: return Say(T::NoteLanguage);
+    default: return Say(otherwise);
     }
 }
 
@@ -354,7 +437,8 @@ private:
     Font small_, big_;
     Music music_;
     Screen screen_ = Screen::Menu;
-    int item_ = 0, row_ = 0;
+    int item_ = 0;
+    b3quick::Place place_;
     bool touching_ = false;
 
     void show(const Canvas& picture) {
@@ -410,43 +494,23 @@ private:
         }
         switch (item_) {
         case 0: return 0;
-        case 1: screen_ = Screen::Settings; row_ = 0; break;
+        case 1: screen_ = Screen::Settings; place_ = {}; break;
         case 2: screen_ = Screen::Update; b3::UpdateCheck(b3_version); break;
         default: return 1;
         }
         return -1;
     }
 
-    std::vector<b3ui::Row> rows() const {
-        const auto camera = [](bool v) { return std::string(v ? "Normal" : "Terbalik"); };
-        std::vector<b3ui::Row> all = SharedRows();
-        all.push_back({"Kamera kiri-kanan", camera(g_settings.cameraXNormal)});
-        all.push_back({"Kamera atas-bawah", camera(g_settings.cameraYNormal)});
-        all.push_back({"Musik menu", g_settings.music ? "Hidup" : "Mati"});
-        all.push_back({"Kembali", ""});
-        return all;
-    }
+    std::vector<b3ui::Row> rows() const { return RowsOf(place_.tab, T::Back); }
 
     void onSettings(u64 down) {
-        const int count = static_cast<int>(rows().size());
-        if (down & HidNpadButton_AnyUp) {
-            row_ = (row_ + count - 1) % count;
-        }
-        if (down & HidNpadButton_AnyDown) {
-            row_ = (row_ + 1) % count;
-        }
-        const bool change = down & (HidNpadButton_A | HidNpadButton_AnyLeft | HidNpadButton_AnyRight);
-        if (change && row_ < b3quick::Close) {
-            ChangeShared(row_, down & HidNpadButton_AnyLeft ? -1 : 1);
-        } else if (change && row_ < count - 1) {
-            bool* const values[] = {&g_settings.cameraXNormal, &g_settings.cameraYNormal, &g_settings.music};
-            bool& value = *values[row_ - b3quick::Close];
-            value = !value;
-            if (&value == &g_settings.music) {
-                value ? music_.start() : music_.stop();
+        if (const int by = place_.move(down); by != 0) {
+            Change(place_.item(), by);
+            if (place_.item() == b3quick::Music) {
+                g_settings.music ? music_.start() : music_.stop();
             }
         }
-        if ((down & HidNpadButton_B) || ((down & HidNpadButton_A) && row_ == count - 1)) {
+        if ((down & HidNpadButton_B) || ((down & HidNpadButton_A) && place_.item() == b3quick::Close)) {
             SaveSettings();
             screen_ = Screen::Menu;
         }
@@ -471,7 +535,9 @@ private:
     }
 
     std::string state() {
-        std::string s = std::to_string(static_cast<int>(screen_)) + ":" + std::to_string(item_) + ":" + std::to_string(row_);
+        std::string s = std::to_string(static_cast<int>(screen_)) + ":" + std::to_string(item_) + ":" +
+                        std::to_string(place_.tab) + ":" + std::to_string(place_.row);
+        s += ":" + std::to_string(g_settings.language);
         if (screen_ == Screen::Settings) {
             for (const b3ui::Row& row : rows()) {
                 s += row.value;
@@ -486,15 +552,14 @@ private:
     void draw() {
         canvas_ = art_[item_];
         if (screen_ == Screen::Settings) {
-            const char* note = NoteFor(row_);
-            b3ui::SettingsScreen(canvas_, small_, big_, rows(), row_,
-                                 note != nullptr ? note : "Di dalam game: tekan + dan - bersamaan untuk menu ini.");
+            b3ui::SettingsScreen(canvas_, small_, big_, Say(T::Settings), Say(T::Keys), TabNames(), place_.tab, rows(),
+                                 place_.row, NoteFor(place_.item(), T::NoteStart));
         } else if (screen_ == Screen::Update) {
             const b3::UpdateStatus status = b3::UpdateGet();
-            const char* hint = status.phase == b3::UpdatePhase::Available   ? "A: pasang    B: nanti saja"
-                               : status.phase == b3::UpdatePhase::Installed ? "A: muat ulang game"
-                                                                            : "B: kembali";
-            b3ui::UpdateScreen(canvas_, small_, big_, status.message, status.permille, hint);
+            const char* hint = status.phase == b3::UpdatePhase::Available   ? Say(T::KeysAvailable)
+                               : status.phase == b3::UpdatePhase::Installed ? Say(T::KeysInstalled)
+                                                                            : Say(T::KeysBack);
+            b3ui::UpdateScreen(canvas_, small_, big_, Say(T::Update), status.message, status.permille, hint);
         }
         show(canvas_);
     }
@@ -521,7 +586,7 @@ struct Splash {
 struct Quick {
     b3quick::Menu menu;                  // (game thread)
     b3quick::PairFilter pair[8];         // (game thread) a controller each
-    std::atomic<int> shownRow{-1};       // -1: not on the screen
+    std::atomic<int> shown{-1};          // tab * 16 + row; -1: not on the screen
     Canvas canvas;                       // (render thread, as all below)
     Font small, big;
     bool fonts = false;
@@ -606,7 +671,7 @@ extern "C" int WiinxBootMenu() {
 
 extern "C" const uint32_t* WiinxBootSplash(uint32_t* width, uint32_t* height) {
     const bool drawn =
-        b3ui::LoadJpeg(g_splash.picture, b3_splash, B3_SIZE(b3_splash)) &&
+        LoadSplash(g_splash.picture) &&
         b3ui::LoadJpeg(g_splash.full, b3_splashfill, B3_SIZE(b3_splashfill)) &&
         g_splash.font.load(b3_font_splash, B3_SIZE(b3_font_splash)) &&
         b3ui::LoadStrip(g_splash.strip, g_splash.picture, g_splash.full, g_splash.font, kFirstShown);
@@ -639,24 +704,23 @@ struct WiinxOverlayImage {
 
 static uint32_t QuickOverlay(WiinxOverlayImage* images, uint32_t max, uint32_t screenWidth, uint32_t screenHeight) {
     constexpr uint32_t kSlot = 2;  // (0 and 1 are the splash's: the toolkit keeps a texture for each)
-    const int row = g_quick.shownRow.load(std::memory_order_relaxed);
-    if (row < 0 || max <= kSlot) {
+    const int shown = g_quick.shown.load(std::memory_order_relaxed);
+    if (shown < 0 || max <= kSlot) {
         return 0;
     }
+    const b3quick::Place place{shown / 16, shown % 16};
     if (!g_quick.fonts) {
         g_quick.fonts = g_quick.small.load(b3_font_small, B3_SIZE(b3_font_small)) &&
                         g_quick.big.load(b3_font_big, B3_SIZE(b3_font_big));
     }
-    std::vector<b3ui::Row> rows = SharedRows();
-    rows.push_back({"Tutup", ""});
-    std::string state = std::to_string(row);
+    const std::vector<b3ui::Row> rows = RowsOf(place.tab, T::Close);
+    std::string state = std::to_string(shown) + ":" + std::to_string(g_settings.language);
     for (const b3ui::Row& each : rows) {
         state += ":" + each.value;
     }
     if (state != g_quick.drawn) {
-        const char* note = NoteFor(row);
-        b3ui::QuickScreen(g_quick.canvas, g_quick.small, g_quick.big, rows, row,
-                          note != nullptr ? note : "Game tetap berjalan di belakang menu ini.");
+        b3ui::QuickScreen(g_quick.canvas, g_quick.small, g_quick.big, Say(T::PortMenu), TabNames(), place.tab, rows,
+                          place.row, NoteFor(place.item(), T::NoteRunning));
         g_quick.drawn = state;
         ++g_quick.version;
     }
@@ -762,11 +826,13 @@ extern "C" bool WiinxPortMenuInput(uint64_t held) {
         }
     }
     b3::SyncSaveApply();
+    b3::CheatsApply();
     const b3quick::Turn turn = g_quick.menu.input(held, !g_splash.active.load());
     if (turn.change != 0) {
-        ChangeShared(g_quick.menu.row(), turn.change);
+        Change(g_quick.menu.place().item(), turn.change);
     }
-    g_quick.shownRow.store(g_quick.menu.open() ? g_quick.menu.row() : -1, std::memory_order_relaxed);
+    const b3quick::Place& place = g_quick.menu.place();
+    g_quick.shown.store(g_quick.menu.open() ? place.tab * 16 + place.row : -1, std::memory_order_relaxed);
     if (turn.closed) {
         SaveSettings();
     }

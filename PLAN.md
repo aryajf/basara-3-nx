@@ -101,7 +101,8 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Build 20: PGO dan shader bawaan. Uji 19: performa cukup, optimasi dihentikan (permintaan pengguna).
 - [ ] Uji 20 (build 21): adegan cerita tidak kabur, bar perwira muncul, menu + dan −.
 - [x] v0.1.2: v0.1.1 ditambah getaran, splash sampai layar strap, Sinkron Data (kunci FPS dan optimasi build 33 dicabut, permintaan pengguna).
-- [ ] Uji v0.1.2 di Switch: getaran saat bertarung, splash, suara ganda, Sinkron Data.
+- [x] v0.1.2 (29 Desember 2026): pengaturan dalam tab, tab Cheats, tab Languages (English/Indonesia/Jepang/Rusia).
+- [ ] Uji v0.1.2 di Switch: getaran saat bertarung, splash, suara ganda, Sinkron Data, tab, cheat, bahasa.
 - [ ] Cabut profiler sementara di `basara3_perf.cpp`.
 
 ### Fase 6: Polish & distribusi

@@ -790,3 +790,26 @@ getaran, splash yang selesai sebelum pesan simpanan, dan Sinkron Data (build 26-
 Dicabut: kunci FPS, akses memori satu blok, dan PGO yang benar-benar aktif (build
 33; kodenya masih di commit 2035f1e). Kode terjemahan dikompilasi seperti v0.1.1:
 profil PGO tanpa ringkasan, yang diabaikan GCC.
+
+### Build 36-37 (29 Desember 2026): tab, cheat, bahasa (tetap v0.1.2)
+
+- Settings dan menu + dan − memakai tab yang sama (`b3quick::kTabs`), pindah dengan
+  L/R: Game, Graphics, Controllers, Cheats, Languages.
+- Cheat (`basara3_cheats.cpp`, semua mati di awal): nyawa dan gauge diisi sekali per
+  pembacaan pad, hanya di objek pemain; kerusakan dan uang lewat `--wrap` pada
+  `func_801291C0` dan `func_800F1E98`. Kode terjemahan tidak berubah dan tidak perlu
+  diterjemahkan ulang (semua pemanggilnya ada di shard lain). Yang diubah hanya
+  jumlah kerusakannya, jadi bos yang belum boleh kalah tetap diatur game.
+- Bahasa: semua teks port di `basara3_text.inc`; `make-assets.py` membuat huruf
+  untuk setiap karakter di berkas itu (Kiril dari DejaVu, Jepang dari Noto Sans CJK:
+  `apt install fonts-noto-cjk`) dan satu gambar splash per bahasa. Aset dilewati
+  bila bahannya tidak berubah.
+- Uji `frontend`: setiap teks tiap bahasa punya huruf dan muat di layarnya.
+- Uji PC (build 38, 260 detik, dua game bersamaan, dengan dan tanpa cheat): tidak ada
+  crash atau macet. Nyawa yang dipaksa ke 1000 kembali ke 32000, gauge Basara ke
+  20000 dan Sengoku Drive ke 10000; tanpa cheat tidak. Sekali pukul: `2122 -> 1000000`
+  di log. Pindah tab ke Languages dan memilih Jepang dari menu + dan − tersimpan.
+- **Belum terlihat di uji PC**: musuh memukul pemain saat cheat nyawa hidup, dan uang
+  x10 (tidak ada uang yang didapat). `boot.log` menulis `[cheat]` saat keduanya terjadi.
+- Kecepatan di PC tidak bisa dinilai kali ini: PC sedang dipakai build lain, dan game
+  tanpa cheat juga lambat (66-159 ms per gambar, dengan cheat 92-165 ms).

@@ -8,3 +8,5 @@ jpeg
 mpg123
 curl
 z
+-Wl,--wrap=func_801291C0
+-Wl,--wrap=func_800F1E98

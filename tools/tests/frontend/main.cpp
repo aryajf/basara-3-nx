@@ -55,18 +55,32 @@ static void QuickButtons() {
     m.input(0, true);
     m.input(kPlus, true);
     m.input(kBoth, true);
-    CHECK(m.open() && m.holdsPads() && m.row() == Fps);
+    CHECK(m.open() && m.holdsPads() && m.place().item() == Fps);
     CHECK(!m.input(kBoth, true).closed && m.input(0, true).change == 0);
     CHECK(m.input(kA, true).change == 1 && m.input(kA, true).change == 0);  // once a press
     m.input(0, true);
     m.input(1u << 13, true);  // up, round to the last
-    CHECK(m.row() == Close && m.input(kLeft, true).change == 0 && m.open());
+    CHECK(m.place().item() == Close && m.input(kLeft, true).change == 0 && m.open());
     m.input(0, true);
     m.input(1u << 19, true);
     m.input(0, true);
     m.input(1u << 15, true);
-    CHECK(m.row() == Dynamic && m.input(1u << 16, true).change == -1);
+    CHECK(m.place().item() == Music && m.input(1u << 16, true).change == -1);
     m.input(0, true);
+    // the tabs: L/ZL back, R/ZR on, round both ends, always at their first row
+    CHECK(m.input(1u << 7, true).change == 0 && m.place().tab == 1 && m.place().item() == Dynamic);
+    m.input(0, true);
+    m.input(1u << 8, true);
+    m.input(0, true);
+    m.input(1u << 6, true);
+    CHECK(m.place().tab == kTabCount - 1 && m.place().item() == Language0);
+    m.input(0, true);
+    m.input(1u << 9, true);
+    CHECK(m.place().tab == 0 && m.open());
+    m.input(0, true);
+    for (const Tab& tab : kTabs) {
+        CHECK(tab.count <= 6 && tab.items[tab.count - 1] == Close);
+    }
     CHECK(m.input(kB, true).closed && !m.open() && m.holdsPads());  // the game does not see that B
     m.input(kB | 1u << 20, true);
     CHECK(m.holdsPads());
@@ -85,34 +99,77 @@ int main(int, char** argv) {
     CHECK(small.load(smallData.data(), smallData.size()));
     CHECK(big.load(bigData.data(), bigData.size()));
     Canvas menu, splash;
-    const auto menuData = Read(assets + "/menu1.jpg"), splashData = Read(assets + "/splash.jpg");
+    const auto menuData = Read(assets + "/menu1.jpg"), splashData = Read(assets + "/splash0.jpg");
     CHECK(LoadJpeg(menu, menuData.data(), menuData.size()) && menu.width == kWidth && menu.height == kHeight);
     CHECK(LoadJpeg(splash, splashData.data(), splashData.size()) && splash.width == kWidth);
     const unsigned char junk[] = {0xFF, 0xD8, 1, 2, 3};
     Canvas bad;
     CHECK(!LoadJpeg(bad, junk, sizeof(junk)) && !LoadJpeg(bad, junk, 0));
 
-    Canvas c = menu;
-    SettingsScreen(c, small, big,
-                   {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
-                    {"Resolusi docked", "1080p"}, {"Kamera kiri-kanan", "Normal"}, {"Kamera atas-bawah", "Normal"},
-                    {"Getaran", "Hidup"}, {"Kekuatan getaran", "50%"}, {"Musik menu", "Hidup"}, {"Kembali", ""}},
-                   1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
-    Save(c, out + "/settings.ppm");
-    Canvas quick;
-    QuickScreen(quick, small, big,
-                {{"Tampilkan FPS", "Hidup"}, {"Resolusi dinamis", "Hidup"}, {"Resolusi handheld", "720p"},
-                 {"Resolusi docked", "1080p"}, {"Getaran", "Hidup"}, {"Kekuatan getaran", "50%"}, {"Tutup", ""}},
-                1, "Hidup: resolusi turun sebentar dari pilihan di bawah saat GPU kewalahan.");
-    CHECK(quick.width == kQuickWidth && quick.height == kQuickHeight);
-    Save(quick, out + "/quick.ppm");
+    // every text of every language: glyphs for all of it, and room for it
+    using namespace b3text;
+    const auto say = [](Id id, int l) { return std::string(Of(id, l)); };
+    Canvas c, quick;
+    for (int l = 0; l < kLanguages; ++l) {
+        for (int i = 0; i < static_cast<int>(Id::kCount); ++i) {
+            const std::string text = say(static_cast<Id>(i), l);
+            CHECK(!text.empty());
+            for (size_t at = 0; at < text.size();) {
+                const uint32_t code = Next(text, at);
+                CHECK(code == '\n' || (small.has(code) && big.has(code)));
+            }
+        }
+        std::vector<std::string> tabs;
+        int wide = 0;
+        for (const b3quick::Tab& tab : b3quick::kTabs) {
+            tabs.push_back(say(tab.name, l));
+            wide += small.width(tabs.back()) + 12;
+        }
+        CHECK(wide <= kQuickWidth - 32 - 88);
+        const std::string on = say(Id::On, l), off = say(Id::Off, l);
+        const std::vector<Row> cheats = {{say(Id::Health, l), on}, {say(Id::Basara, l), off}, {say(Id::Drive, l), off},
+                                         {say(Id::OneHit, l), on}, {say(Id::Money, l), off}, {say(Id::Back, l), ""}};
+        std::vector<Row> all = cheats;
+        for (const Id id : {Id::Fps, Id::Music, Id::Dynamic, Id::Rumble}) {
+            all.push_back({say(id, l), off});
+        }
+        for (const Id id : {Id::Handheld, Id::Docked, Id::Strength}) {
+            all.push_back({say(id, l), "1080p"});
+        }
+        for (const Id id : {Id::CameraX, Id::CameraY}) {
+            all.push_back({say(id, l), say(Id::Inverted, l)});
+        }
+        for (const Row& row : all) {
+            CHECK(big.width(row.name) + big.width(row.value) + 24 <= kSettingsWidth - 128);
+            CHECK(small.width(row.name) + small.width("< " + row.value + " >") + 24 <= kQuickWidth - 72);
+        }
+        CHECK(small.width(say(Id::Keys, l)) <= kSettingsWidth - 40);
+        for (const Id id : {Id::Settings, Id::Update}) {
+            CHECK(big.width(say(id, l)) <= 370);
+        }
+        for (const Id id : {Id::NoteMusic, Id::NoteDynamic, Id::NoteOneHit, Id::NoteMoney, Id::NoteLanguage, Id::NoteStart,
+                            Id::NoteRunning, Id::NoteGauge, Id::NoteHealth}) {
+            CHECK(Wrap(small, say(id, l), kSettingsWidth - 80).size() <= 2);
+            CHECK(Wrap(small, say(id, l), kQuickWidth - 60).size() <= 2);
+        }
+        const std::string code = kCodes[l];
+        c = menu;
+        SettingsScreen(c, small, big, say(Id::Settings, l), say(Id::Keys, l), tabs, 3, cheats, 3, say(Id::NoteOneHit, l));
+        Save(c, out + "/settings_" + code + ".ppm");
+        QuickScreen(quick, small, big, say(Id::PortMenu, l), tabs, 3, cheats, 2, say(Id::NoteRunning, l));
+        CHECK(quick.width == kQuickWidth && quick.height == kQuickHeight);
+        Save(quick, out + "/quick_" + code + ".ppm");
+        c = menu;
+        UpdateScreen(c, small, big, say(Id::Update, l), Fill(say(Id::Available, l), {"v0.2.0", "0.1.2", "91"}), -1,
+                     say(Id::KeysAvailable, l));
+        Save(c, out + "/update_" + code + ".ppm");
+    }
+    CHECK(Language("ru") == 3 && Language("") == 0 && Language("xx") == 0);
+    CHECK(Fill("{0} {1} {2} {", {"a", "{0}"}) == "a {0} {2} {");
+    CHECK(small.width("\xFF\xE3\x81") > 0);  // (broken UTF-8)
     QuickButtons();
     c = menu;
-    UpdateScreen(c, small, big, "Versi baru tersedia: v0.2.0 (terpasang v0.1.0), 75 MB.\nPasang sekarang?", -1,
-                 "A: pasang    B: nanti saja");
-    Save(c, out + "/update.ppm");
-    c = menu;
-    UpdateScreen(c, small, big, "Mengunduh v0.2.0... Jangan matikan Switch.", 437, "B: kembali");
+    UpdateScreen(c, small, big, "Update game", "Mengunduh v0.2.0... Jangan matikan Switch.", 437, "B: kembali");
     Save(c, out + "/download.ppm");
     const auto fillData = Read(assets + "/splashfill.jpg"), serifData = Read(assets + "/font_splash.bin");
     Canvas full, strip;
@@ -134,6 +191,7 @@ int main(int, char** argv) {
     Text(c, big, -5000, -5000, "x", kInk);
     Text(c, big, 5000, 5000, "x", kInk);
     CHECK(Wrap(small, std::string(400, 'W'), 300).size() > 5);
+    CHECK(Wrap(small, "\xE3\x81\x82", 1).size() == 1);  // (one character wider than the line)
 
     const std::string body = R"({"url":"u","tag_name":"v0.2.0","draft":false,"n":null,"author":{"login":"a"},
       "assets":[{"name":"notes.txt","url":"no","size":1},
