@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include "basara3_frontend.inc"
+#include "basara3_resolution.inc"
 
 void SwitchBootLogExternal(const char* text) noexcept;  // (app/main.cpp) boot.log
 
@@ -104,51 +105,22 @@ extern "C" bool WiinxLogInBackground() { return true; }
 
 namespace {
 
-// ---------- the resolution, by what the GPU manages
+// ---------- the resolution, by what the GPU manages (basara3_resolution.inc)
 //
-// Only when the GPU itself is what frames wait for (character select, run 12:
-// 23 ms of every frame): a step smaller at a time, never under the Wii's own 480
-// lines, and back up once it has had room for a while. The EFB is allocated once
-// at full size, so a step costs nothing. All of it on the render thread.
-constexpr uint32_t kSteps[] = {1000, 875, 750, 667, 583, 500};  // thousandths of the screen
-constexpr int kStepCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));
-int g_step = 0, g_lowest = kStepCount - 1;
+// The EFB is allocated once at full size, so a step costs nothing. All of it on
+// the render thread.
+using b3res::kSteps, b3res::kStepCount;
+b3res::Chooser g_resolution;
+int g_lowest = kStepCount - 1;
 
 void ChooseResolution(const WiinxRenderStats& s) {
-    // Run 13: a loading screen's one long wait took a step each time, and none
-    // was ever given back - a frame waits for the GPU for some 0.4 ms however
-    // little it has to do, which was over the limit for "room". So: three slow
-    // seconds in a row before a step down (two since run 18), and 0.9 ms counts as no wait at all.
-    static int bound = 0, room = 0, sinceRaise = 1000, patience = 8;
     const uint32_t frame = s.periodUs / s.frames, wait = s.gpuWaitUs / s.frames;
-    ++sinceRaise;
-    const int before = g_step;
-    if (wait > 1800 && frame > 17200) {
-        room = 0;
-        // (two slow blocks; two steps at once when the wait is long: the menus
-        // took seconds to come down, run 18)
-        if (++bound >= 2 && g_step < g_lowest) {
-            // (raised too soon: longer before the next try)
-            if (sinceRaise <= 6) {
-                patience = std::min(patience * 2, 128);
-            }
-            g_step = std::min(g_step + (wait > 6000 ? 2 : 1), g_lowest);
-            bound = 0;
-        }
-    } else {
-        bound = 0;
-        room = wait < 900 ? room + 1 : 0;
-        if (room >= patience && g_step > 0) {
-            --g_step;
-            room = 0;
-            sinceRaise = 0;
-        }
-    }
+    const int before = g_resolution.step, now = g_resolution.block(frame, wait, g_lowest);
     static uint32_t logged = 0;
-    if (g_step != before && logged++ < 60) {
+    if (now != before && logged++ < 60) {
         char text[160];
         std::snprintf(text, sizeof(text), "[perf] resolution %u%% -> %u%% (frame %u us, GPU waited for %u us, %ux%u)",
-                      kSteps[before] / 10, kSteps[g_step] / 10, frame, wait, s.efbWidth, s.efbHeight);
+                      kSteps[before] / 10, kSteps[now] / 10, frame, wait, s.efbWidth, s.efbHeight);
         SwitchBootLogExternal(text);
     }
 }
@@ -157,10 +129,10 @@ void ChooseResolution(const WiinxRenderStats& s) {
 //
 // Temporary, while frames are still slow: ten seconds of samples
 // (logs/pcsamples*.bin, read with tools/analysis/pcprof.py and this build's ELF)
-// whenever frames have been slow for a few seconds, at most three times, two
-// minutes apart - the sampling itself takes a few percent.
+// once, when battle frames have been slow for a few seconds and not because of the
+// GPU (run 25: spent on a cutscene, which the game itself holds at 30) - the sampling itself takes a few percent.
 constexpr uint64_t kProfileMs = 10000, kProfileGapMs = 120000;
-constexpr int kProfiles = 3;
+constexpr int kProfiles = 1;
 std::atomic<uint64_t> g_profileUntil{0};
 
 uint64_t NowMs() { return armTicksToNs(armGetSystemTick()) / 1000000u; }
@@ -208,7 +180,7 @@ void LogClock(const WiinxRenderStats& s) {
 void ChooseProfile(const WiinxRenderStats& s) {
     static int slow = 0, taken = 0;
     static uint64_t next = 0;
-    slow = s.periodUs / s.frames > 18200 ? slow + 1 : 0;
+    slow = s.periodUs / s.frames > 18200 && s.gpuWaitUs / s.frames < 1800 && s.batches / s.frames >= 400 ? slow + 1 : 0;
     const uint64_t now = NowMs();
     if (slow < 3 || taken >= kProfiles || now < next) {
         return;
@@ -248,15 +220,16 @@ extern "C" bool WiinxPortMenuEfbSize(uint32_t screenWidth, uint32_t screenHeight
     }
     g_lowest = lowest;
     if (!b3::g_settings.dynamicResolution.load(std::memory_order_relaxed)) {
-        g_step = 0;
+        g_resolution = {};
     }
-    g_step = std::min(g_step, lowest);
-    if (g_step == 0 && lines == screenHeight) {
+    int& step = g_resolution.step;
+    step = std::min(step, lowest);
+    if (step == 0 && lines == screenHeight) {
         return false;  // (the screen's own size)
     }
     const uint32_t across = screenWidth * lines / screenHeight;
-    *width = (across * kSteps[g_step] / 1000 + 4) & ~7u;
-    *height = (lines * kSteps[g_step] / 1000 + 1) & ~1u;
+    *width = (across * kSteps[step] / 1000 + 4) & ~7u;
+    *height = (lines * kSteps[step] / 1000 + 1) & ~1u;
     return true;
 }
 

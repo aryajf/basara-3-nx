@@ -14,6 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "lean/guest_map.inc"
 
 static uint64_t g_hash;
 static bool g_show = false;  // (one function named: print everything it left)
@@ -41,7 +44,12 @@ static uint64_t Random() {
     return g_seed * 0x2545F4914F6CDD1Dull;
 }
 constexpr uint32_t kWindow = 0x80A00000u, kWindowSize = 0x20000u, kStack = 0x809F2000u;
-static uint32_t Pointer() { return kWindow + 0x8000u + static_cast<uint32_t>(Random() % 0x10000u & ~31u); }
+constexpr uint32_t kLockedCache = 0xE0000000u, kLockedBytes = 0x4000u;
+static uint8_t* g_locked = nullptr;  // (animation works in it: one pointer in eight)
+static uint32_t Pointer() {
+    if (Random() % 8 == 0) return kLockedCache + 0x1000u + static_cast<uint32_t>(Random() % 0x2000u & ~31u);
+    return kWindow + 0x8000u + static_cast<uint32_t>(Random() % 0x10000u & ~31u);
+}
 static float Single() {
     const uint64_t r = Random();
     switch (r % 8) {
@@ -65,15 +73,16 @@ static uint32_t Word() {
     // window keeps what earlier functions left)
     return (static_cast<uint32_t>(r >> 32) & 0x8BFFFFFFu) | 0x44000000u;
 }
+static uint8_t* Place(uint32_t at) { return at >= kLockedCache ? g_locked + (at - kLockedCache) : g_mem1 + (at & 0x1FFFFFFF); }
 static void Fill(uint32_t at, uint32_t size) {
     for (uint32_t i = 0; i < size; i += 4) {
         const uint32_t w = __builtin_bswap32(Word());
-        std::memcpy(g_mem1 + (at & 0x1FFFFFFF) + i, &w, 4);
+        std::memcpy(Place(at) + i, &w, 4);
     }
 }
 static void NoteMemory(uint32_t at, uint32_t size) {
     for (uint32_t i = 0; i < size; i += 4) {
-        uint32_t w; std::memcpy(&w, g_mem1 + (at & 0x1FFFFFFF) + i, 4);
+        uint32_t w; std::memcpy(&w, Place(at) + i, 4);
         w = __builtin_bswap32(w);
         if ((w & 0x7F800000u) == 0x7F800000u && (w & 0x7FFFFFu)) w = 0x7FC00000u;  // (any NaN is a NaN)
         // (a pair stored as if it were a scalar: undefined, and different)
@@ -99,12 +108,24 @@ int main(int argc, char** argv) {
     const uint64_t seed = std::strtoull(argv[2], nullptr, 0);
     const char* only = argc > 3 ? argv[3] : nullptr;
     Boot();
+    if (Lean::FindMemory() == 0) return 2;
+    g_locked = reinterpret_cast<uint8_t*>(Lean::g_lockedBase + kLockedCache);
     g_show = only && std::strcmp(only, "-");
     const int slice = argc > 5 ? std::atoi(argv[4]) : 0, slices = argc > 5 ? std::atoi(argv[5]) : 1;
     int index = 0;
     for (const Entry& f : kFunctions) {
         const int number = index++;
         if (number % slices != slice || (only && std::strcmp(only, "-") && std::strcmp(only, f.name))) continue;
+        // (a process each: random registers can send even the original into a
+        // crash, and that must not take the functions after it along)
+        std::fflush(stdout);
+        if (const pid_t child = fork(); child != 0) {
+            int status = 0;
+            if (child < 0 || waitpid(child, &status, 0) != child) return 3;
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) std::printf(" crash 0\n");
+            continue;
+        }
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
         std::printf(g_show ? "%s\n" : "%s", f.name);
         int faults = 0;
         std::memset(g_mem1, 0, 0x01800000u);  // (what an earlier function left in a global is not this one's start)
@@ -113,6 +134,7 @@ int main(int argc, char** argv) {
             g_hash = 1469598103934665603ull;
             g_flush = round & 1;
             Fill(kWindow, kWindowSize);
+            Fill(kLockedCache, kLockedBytes);
             Fill(kStack - 0x400, 0x800);
             for (uint32_t i = 0; i < 0x400; i += 16) {  // (a function's end takes the caller's r1 from here)
                 const uint32_t w = __builtin_bswap32(kStack + 0x40 + static_cast<uint32_t>(Random() % 0x300u & ~15u));
@@ -150,6 +172,7 @@ int main(int argc, char** argv) {
                 Note(0xFA017);
             }
             NoteMemory(kWindow, kWindowSize);
+            NoteMemory(kLockedCache, kLockedBytes);
             NoteMemory(kStack - 0x400, 0x800);
             if (g_show) std::printf("round %d\n", round);
             // (random pointers fault often; what a fault leaves behind is compared
@@ -159,6 +182,7 @@ int main(int argc, char** argv) {
             else std::printf(" %08x", static_cast<uint32_t>(g_hash ^ (g_hash >> 32)));
         }
         std::printf(" %d\n", faults);
+        _exit(0);
     }
     return 0;
 }

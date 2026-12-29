@@ -17,7 +17,10 @@
 // PADFILE is read while the game runs; append lines to steer it:
 //   press A 100 | press L+R 50 | wait 500 | lstick 0 32767 1000 |
 //   rstick 1 0 100 | monkey SECONDS SEED | threads | peek PTR OFFSET COUNT |
-//   poke PTR OFFSET WORD | quit
+//   poke PTR OFFSET WORD | call FUNCTION [R3 R4 R5 R6] | quit
+// `call` runs one of the game's own functions (hex address, by its --wrap when it
+// has one) on the game's thread at the next pad read. Its arguments are hex, or
+// @P:O for the word at P plus O, or @@P:O for the word at that address.
 #include <switch.h>
 
 #include <dirent.h>
@@ -1129,7 +1132,30 @@ static std::atomic<uint64_t> g_buttons;
 static std::atomic<int> g_stick[4];
 static std::atomic<uint64_t> g_padReads;
 
+// the `call` waiting for the game's thread: 0 none, 1 asked for, 2 done
+static std::atomic<int> g_callState;
+static uintptr_t g_callAt;
+static uint32_t g_callWith[4], g_callResult;
+
+static void RunCall() {
+    if (g_callState.load() != 1) return;
+    const auto it = g_byName.find("g_currentCpuContext");
+    if (it == g_byName.end()) return;
+    // (CpuContext, ppc_isa_context.h: 32 registers, six more words, 32 doubles)
+    uint32_t* cpu = *reinterpret_cast<uint32_t**>(it->second);
+    if (cpu == nullptr || cpu[1] == 0) return;
+    uint32_t before[32 + 6 + 64];
+    memcpy(before, cpu, sizeof before);
+    cpu[1] -= 0x800;  // (well below what the interrupted function uses)
+    memcpy(cpu + 3, g_callWith, sizeof g_callWith);
+    reinterpret_cast<void (*)(void*)>(g_callAt)(cpu);
+    g_callResult = cpu[3];
+    memcpy(cpu, before, sizeof before);
+    g_callState.store(2);
+}
+
 static void H_padUpdate(PadState* pad) {
+    RunCall();
     g_padReads.fetch_add(1);
     pad->buttons_old = pad->buttons_cur;
     pad->buttons_cur = g_buttons.load();
@@ -1278,6 +1304,37 @@ static void* PadThread(void*) {
                     }
                 }
                 if (!done) Say("poke GAGAL");
+            } else if (!strncmp(line, "call ", 5)) {
+                char with[4][40] = {};
+                sscanf(line, "call %99s %39s %39s %39s %39s", word, with[0], with[1], with[2], with[3]);
+                const auto raw = reinterpret_cast<uint32_t (*)(uint32_t)>(g_byName.at("WiinxGuestRead32"));
+                bool good = true;
+                const auto read = [&](uint32_t from) {
+                    good = good && from >= 0x80000000u && from < 0x94000000u;
+                    return good ? __builtin_bswap32(raw(from)) : 0;
+                };
+                for (int i = 0; i < 4; ++i) {
+                    const char* text = with[i];
+                    int deep = 0;
+                    while (*text == '@') ++text, ++deep;
+                    char* end = nullptr;
+                    uint32_t value = uint32_t(strtoul(text, &end, 16));
+                    if (deep > 0) value = read(value) + (*end == ':' ? uint32_t(strtoul(end + 1, nullptr, 16)) : 0);
+                    if (deep > 1) value = read(value);
+                    g_callWith[i] = value;
+                }
+                auto it = g_byName.find(std::string("__wrap_func_") + word);
+                if (it == g_byName.end()) it = g_byName.find(std::string("func_") + word);
+                if (!good || it == g_byName.end()) {
+                    Say("call %s GAGAL: %s", word, good ? "tidak ada fungsinya" : "pointer kosong");
+                    continue;
+                }
+                g_callAt = it->second;
+                g_callState.store(1);
+                for (int i = 0; i < 1000 && g_callState.load() != 2; ++i) usleep(10000);
+                Say("call %s(%x, %x, %x, %x) %s 0x%x", word, g_callWith[0], g_callWith[1], g_callWith[2], g_callWith[3],
+                    g_callState.load() == 2 ? "=" : "GAGAL", g_callResult);
+                g_callState.store(0);
             } else if (sscanf(line, "memory %99s", word) == 1) {
                 // the game's MEM1 and MEM2, one after the other, for a look at leisure
                 auto it = g_byName.find("WiinxGuestRead32");
@@ -1462,7 +1519,8 @@ static void Load(const char* path) {
         for (size_t n = 0; n < sh[i].sh_size / sizeof *sym; ++n) {
             if (sym[n].st_shndx == SHN_UNDEF) continue;
             if (ELF64_ST_TYPE(sym[n].st_info) == STT_OBJECT &&
-                (!strncmp(names + sym[n].st_name, "basara3_gcov_", 13) || !strncmp(names + sym[n].st_name, "b3_trace_", 9))) {
+                (!strncmp(names + sym[n].st_name, "basara3_gcov_", 13) || !strncmp(names + sym[n].st_name, "b3_trace_", 9) ||
+                 !strcmp(names + sym[n].st_name, "g_currentCpuContext"))) {
                 g_byName[names + sym[n].st_name] = g_base + sym[n].st_value;  // (`profile`, `trace`)
             }
             if (ELF64_ST_TYPE(sym[n].st_info) != STT_FUNC) continue;

@@ -809,7 +809,33 @@ profil PGO tanpa ringkasan, yang diabaikan GCC.
   crash atau macet. Nyawa yang dipaksa ke 1000 kembali ke 32000, gauge Basara ke
   20000 dan Sengoku Drive ke 10000; tanpa cheat tidak. Sekali pukul: `2122 -> 1000000`
   di log. Pindah tab ke Languages dan memilih Jepang dari menu + dan − tersimpan.
-- **Belum terlihat di uji PC**: musuh memukul pemain saat cheat nyawa hidup, dan uang
-  x10 (tidak ada uang yang didapat). `boot.log` menulis `[cheat]` saat keduanya terjadi.
+- Dengan perintah `call` baru di `pc-run` (menjalankan fungsi asli game di thread game):
+  dua pukulan 5000 ke pemain, nyawa tetap 32000 dengan cheat dan turun ke 27000 lalu
+  22000 tanpa cheat; uang 100 tercatat 1000 di save dengan cheat dan 100 tanpa cheat.
+  Belum dilihat: serangan musuh dan uang yang didapat dengan bermain biasa.
 - Kecepatan di PC tidak bisa dinilai kali ini: PC sedang dipakai build lain, dan game
   tanpa cheat juga lambat (66-159 ms per gambar, dengan cheat 92-165 ms).
+
+## Run 24 (build 38) dan build 39: framedrop di clock bawaan
+
+Run 24 (handheld, lewat 1-2-Switch): CPU 1007-1085 MHz sepanjang sesi, tidak ada crash. Screenshot di `run24/shots` berasal dari game lain; jangan dipakai.
+- Pertempuran 29-45 fps di adegan berat. Tunggu GPU hanya 0,4-0,5 ms per gambar dan thread render menganggur 64%: thread game batasnya, bebannya tersebar (fungsi terbesar 1%).
+- Menu: resolusi dinamis naik terlalu cepat lalu turun lagi (detik 44, 59, 84; di run 23 sembilan kali turun), tiap kali 1-2 detik stutter.
+
+Build 39 (masih versi 0.1.2, belum dirilis):
+- Atas persetujuan pengguna, dua hal dari build 33 dipasang lagi: akses memori satu blok (`guest_map.inc`, `--wrap=aligned_alloc`) dan PGO yang benar-benar aktif (dilatih ulang, 1227 fungsi panas). Kunci FPS **tidak** ikut.
+- Resolusi dinamis (`basara3_resolution.inc`): turun langsung sampai tiga langkah bila tunggu GPU > 6 ms, lalu tidak naik selama 45 blok (60 gambar per blok), berlipat sampai 180. Diuji di `tests/frontend`.
+- Profiler satu kali per sesi, hanya bila GPU bukan penyebabnya.
+- `tests/lean-shards`: tiap fungsi di prosesnya sendiri; fungsi yang jatuh di kode asli tidak lagi menghentikan yang lain. 399 fungsi, 7387 jalannya, 0 berbeda.
+- Uji main di PC 249 dan 404 detik: tidak ada macet/crash. Kecepatan PC tidak membuktikan apa pun (adegan berbeda dari build 38, qemu). **Belum diukur di Switch.**
+
+## Run 25 (build 39) dan build 40
+
+Run 25: CPU 1007-1085 MHz, build 39 **lebih lambat** dari build 38 di pertempuran (median 32 vs 24 ms pada jumlah gambar GPU serupa). Penyebab: `guest_lean.h` yang dipasang lagi tidak mengenal locked cache (0xE0000000, dipakai animasi), sehingga ~2,4 juta akses per detik lewat jalur lambat. Uji PC build 39 sudah memperlihatkannya di `[mem] slow path`, tapi tidak diperiksa.
+
+Build 40:
+- Locked cache jadi tempat kedua di jalur pendek; `tests/lean-shards` juga mengujinya (219 fungsi, 0 berbeda).
+- PGO: tata blok `stc` dan `-freorder-blocks-and-partition`, dilatih ulang (1108 fungsi panas).
+- Profiler hanya menyala di pertempuran (>= 400 gambar GPU per frame).
+- Uji PC 404 detik: bersih, tidak ada lagi akses lambat 0xE0 atau 0x81. Kecepatan PC tetap bukan ukuran (adegan berbeda). **Belum diukur di Switch.**
+- Mulai sekarang periksa baris `[mem] slow path` setiap uji: selain 0xCC (FIFO) harus nyaris kosong.

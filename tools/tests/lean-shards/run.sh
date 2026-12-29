@@ -11,7 +11,7 @@ game="${GAME:-$HOME/nx/basara3-nx}"
 out="${TEST_OUT:-$HOME/basara3-tests/lean-shards}"
 shards="${1:-6}"; rounds="${2:-24}"; seed="${3:-1}"
 rm -rf "$out"; mkdir -p "$out/lean" "$out/include/lean"
-cp "$repo/switch/basara3-nx/lean/guest_lean.h" "$out/include/lean/"
+cp "$repo"/switch/basara3-nx/lean/guest_{lean.h,map.inc} "$out/include/lean/"
 cp "$here/main.cpp" "$here/values.inc" "$out/"
 grep -v "^namespace SystemBridge" "$here/../guest-access/stubs.inc" > "$out/include/stubs.inc"
 generated="$game/generated/build_shards/base_common"
@@ -50,9 +50,11 @@ cat "$out"/old[012].txt | sort > "$out/old.txt"; cat "$out"/new[012].txt | sort 
 # there is, and products of it are rounded twice by the old form, once by ours.
 awk 'NR==FNR{a[$1]=$0;next}
     {n++; split(a[$1],old); d=0
-     for(i=2;i<NF;i++) {if(old[i]=="fault") continue; same++; if(old[i]!=$i) d++}
+     for(i=2;i<NF;i++) {if(old[i]=="fault") continue; if(old[i]=="crash") {crashed++; break}
+         if($i=="crash") {d+=2; break} same++; if(old[i]!=$i) d++}
      if(d==1) edge++
      if(d>1) {bad++; if(bad<=40) printf "BEDA %s (%d kali)\n",$1,d}}
-    END{printf "%d fungsi, %d jalannya dibandingkan: %d fungsi berbeda, %d beda sekali di tepi bilangan terkecil\n",n,same,bad,edge
+    END{if(crashed) printf "%d fungsi jatuh di kode aslinya sendiri (masukan acak), dibandingkan sampai sana\n",crashed
+        printf "%d fungsi, %d jalannya dibandingkan: %d fungsi berbeda, %d beda sekali di tepi bilangan terkecil\n",n,same,bad,edge
         exit bad>0||n==0||edge*25>n}' "$out/old.txt" "$out/new.txt" || failed=1
 exit $failed

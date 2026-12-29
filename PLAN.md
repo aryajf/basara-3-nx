@@ -118,3 +118,6 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 | Mobiclip (`ACTIMAGINE_MO`) didekode software di thread game | Video lambat | Native untuk dekoder kalau perlu (Fase 5) |
 | `hbm.rso` belum diterjemahkan | Crash saat HOME Menu Wii | Jangan buka; nanti `wiinx-rso` |
 | Toolkit dipakai bersama basara2-nx | Perubahan toolkit merusak build lain | Patch toolkit baru selalu dicek di kedua game |
+- [x] Build 39 lebih lambat (locked cache di jalur lambat). Lama: Build 39 (akses memori satu blok, PGO aktif, resolusi dinamis tenang): ukur di Switch, bandingkan dengan run 24.
+- [ ] Build 40: ukur di Switch, bandingkan dengan run 24 dan 25.
+- [ ] v0.1.3 (29 Desember 2026): build 40 (akses memori satu blok termasuk locked cache, PGO aktif, resolusi dinamis tenang). Belum diuji di Switch.

@@ -6,6 +6,7 @@
 
 #include "basara3_quick.inc"
 #include "basara3_release.inc"
+#include "basara3_resolution.inc"
 #include "basara3_ui.inc"
 
 static int failures = 0;
@@ -212,6 +213,23 @@ int main(int, char** argv) {
     CHECK(b3release::Setting(ini, "token") == "github_pat_AB_12");
     CHECK(b3release::Setting(ini, "repo") == "a/b");
     CHECK(b3release::Setting("token =\n", "token").empty() && b3release::Setting(ini, "tok").empty());
+    // the resolution: a menu the GPU cannot do in full, met again and again
+    b3res::Chooser res;
+    int downs = 0, menuSlow = 0;
+    for (int block = 0; block < 600; ++block) {
+        const bool heavy = block % 20 < 8;  // (8 blocks of menu, 12 of play)
+        const int before = res.step;
+        const bool slow = heavy && before < 3;
+        res.block(slow ? 21000 : 16700, slow ? 12000 : 400, 3);
+        downs += res.step > before;
+        menuSlow += slow;
+        CHECK(res.step >= 0 && res.step <= 3);
+    }
+    CHECK(downs <= 5 && menuSlow <= 5);
+    for (int block = 0; block < 300; ++block) res.block(30000, 400, 3);  // (slow by the CPU: no reason to go down)
+    CHECK(res.step == 0);
+    CHECK(res.block(18000, 2500, 3) == 0 && res.block(18000, 2500, 3) == 1);  // (a short wait: one step, after two)
+
     std::printf(failures ? "%d GAGAL\n" : "semua lolos\n", failures);
     return failures != 0;
 }

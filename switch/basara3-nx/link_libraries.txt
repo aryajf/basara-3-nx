@@ -4,6 +4,8 @@
 # unduhan update (curl memakai TLS bawaan Switch). Splash mengikuti file yang
 # dibuka game lewat bungkus fsFsOpenFile.
 -Wl,--wrap=fsFsOpenFile
+# MEM1 dan MEM2 dalam satu blok 512 MB (native/basara3_lean.cpp).
+-Wl,--wrap=aligned_alloc
 jpeg
 mpg123
 curl

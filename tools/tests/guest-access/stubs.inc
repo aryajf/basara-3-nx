@@ -5,14 +5,15 @@ void Initialize(const std::vector<RegionRequest>& regions) {
     for (const RegionRequest& r : regions) {
         if (r.backing == Backing::Mem2 && g_mem2 == nullptr) {
             g_mem2Size = r.size;
-            g_mem2 = static_cast<uint8_t*>(std::aligned_alloc(65536, r.size + 65536));
+            // (MEM1 and MEM2 in one window of 512 MiB: guest_lean.h)
+            g_mem1 = static_cast<uint8_t*>(std::aligned_alloc(65536, 0x20020000u)) + 65536;
+            g_mem2 = g_mem1 + 0x10000000u;
             std::memset(g_mem2, 0, r.size);
         }
         if (r.backing == Backing::Owned) {
             g_owned[r.base] = static_cast<uint8_t*>(std::calloc(1, r.size + 64));
         }
     }
-    g_mem1 = static_cast<uint8_t*>(std::aligned_alloc(65536, 0x01800000u + 65536));
     std::memset(g_mem1, 0, 0x01800000u);
 }
 uint8_t* HostPointer(uint32_t a) {
