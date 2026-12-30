@@ -1,0 +1,91 @@
+Command memory grows: a frame past its 4 MB slice gets extra blocks, kept for
+that frame slot, where it used to end the program (two-player battle, v0.1.3).
+
+--- a/src/platform/gpu/dk_device_switch.cpp
++++ b/src/platform/gpu/dk_device_switch.cpp
+@@ -13,6 +13,8 @@
+ 
+ // command memory a frame records into, and staging its writes copy from
+ constexpr uint32_t kCommandSlice = 4u * 1024 * 1024;
++// and what a frame that needs more gets, a block at a time
++constexpr uint32_t kCommandExtra = 2u * 1024 * 1024;
+ // (a race's intro stages ~9,000 draws a frame at 128 bytes a vertex: 16 MB
+ // refused tens of thousands of them a second - the models that were missing)
+ constexpr uint32_t kStagingSlice = 48u * 1024 * 1024;
+@@ -54,6 +56,15 @@
+   // given, so capturing on `commands` threw away the frame recorded so far)
+   DkCmdBuf capture = nullptr;
+   FrameRing command_memory;
++  // Command memory of the frames that did not fit their slice (a battle for two
++  // players: 1,700 draws a frame on average). Kept for that slot's next frames:
++  // such a frame seldom comes alone, and a block costs time to make.
++  struct ExtraBlock {
++    DkMemBlock block;
++    uint32_t size;
++  };
++  std::vector<ExtraBlock> command_extra[kFrames];
++  uint32_t extra_index = 0, extra_used = 0;  // (this frame's: the block being filled)
+   FrameRing staging;
+   uint32_t frame = 0;
+   DkFence fences[kFrames] = {};
+@@ -81,14 +92,40 @@
+ }
+ 
+ // the command buffers are given memory a piece at a time from the frame's
+-// slice; a slice that fills is a frame too big for it
++// slice, and from the extra blocks once that is full
++Allocation take_extra(uint32_t size) {
++  auto& blocks = g.command_extra[g.frame];
++
++  for (; g.extra_index < blocks.size(); ++g.extra_index, g.extra_used = 0) {
++    const State::ExtraBlock& extra = blocks[g.extra_index];
++    if (g.extra_used + size <= extra.size) {
++      Allocation piece{extra.block, g.extra_used, size};
++      g.extra_used += size;
++      return piece;
++    }
++  }
++  DkMemBlockMaker maker;
++  const uint32_t bytes = align_up(size > kCommandExtra ? size : kCommandExtra, DK_MEMBLOCK_ALIGNMENT);
++  dkMemBlockMakerDefaults(&maker, g.device, bytes);
++  maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
++  DkMemBlock block = dkMemBlockCreate(&maker);
++  if (!block)
++    return {};
++  blocks.push_back({block, bytes});  // (extra_index is this one)
++  g.extra_used = size;
++  log("a frame's commands passed %u KB: block %u added to frame slot %u", kCommandSlice / 1024,
++      static_cast<uint32_t>(blocks.size()), g.frame);
++  return {block, 0, size};
++}
+ 
+ void command_memory_needed(void*, DkCmdBuf commands, size_t minimum) {
+   uint32_t size = align_up(minimum < 64 * 1024 ? 64 * 1024 : static_cast<uint32_t>(minimum), DK_CMDMEM_ALIGNMENT);
+   Allocation piece = g.command_memory.take(size, DK_CMDMEM_ALIGNMENT);
+ 
+   if (!piece)
+-    fatal("a frame's commands are more than %u KB", kCommandSlice / 1024);
++    piece = take_extra(size);
++  if (!piece)
++    fatal("no memory for a frame's commands (over %u KB)", kCommandSlice / 1024);
+   dkCmdBufAddMemory(commands, piece.block, piece.offset, piece.size);
+ }
+ 
+@@ -186,6 +223,9 @@
+     dkMemBlockDestroy(g.staging.block);
+   if (g.command_memory.block)
+     dkMemBlockDestroy(g.command_memory.block);
++  for (auto& blocks : g.command_extra)
++    for (const State::ExtraBlock& extra : blocks)
++      dkMemBlockDestroy(extra.block);
+   if (g.queue)
+     dkQueueDestroy(g.queue);
+   if (g.device)
+@@ -225,6 +265,7 @@
+   }
+   release_retired(g.frame);  // that frame's work is done: what it used can go
+   g.command_memory.used = g.command_memory.base = g.frame * g.command_memory.slice;
++  g.extra_index = g.extra_used = 0;
+   // The next frame records into its own slice. Left alone, a command buffer
+   // goes on writing into the piece it was last given - this frame's, which
+   // the GPU has not run yet - and dkCmdBufClear does not change that: it only

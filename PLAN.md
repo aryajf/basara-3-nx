@@ -121,3 +121,4 @@ GX native di atas deko3d. Dibuat dari disc milik sendiri.
 - [x] Build 39 lebih lambat (locked cache di jalur lambat). Lama: Build 39 (akses memori satu blok, PGO aktif, resolusi dinamis tenang): ukur di Switch, bandingkan dengan run 24.
 - [ ] Build 40: ukur di Switch, bandingkan dengan run 24 dan 25.
 - [ ] v0.1.3 (29 Desember 2026): build 40 (akses memori satu blok termasuk locked cache, PGO aktif, resolusi dinamis tenang). Belum diuji di Switch.
+- [ ] v0.1.4: freeze pertempuran dua pemain (patch 0017); uji dua pemain lama di Switch.

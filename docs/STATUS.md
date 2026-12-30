@@ -839,3 +839,10 @@ Build 40:
 - Profiler hanya menyala di pertempuran (>= 400 gambar GPU per frame).
 - Uji PC 404 detik: bersih, tidak ada lagi akses lambat 0xE0 atau 0x81. Kecepatan PC tetap bukan ukuran (adegan berbeda). **Belum diukur di Switch.**
 - Mulai sekarang periksa baris `[mem] slow path` setiap uji: selain 0xCC (FIFO) harus nyaris kosong.
+
+## run_switch_lain_2 (v0.1.3) dan build 43 (v0.1.4): freeze dua pemain
+
+- Switch orang lain, TV, dua pemain, 37 menit; berhenti di pertempuran. `console.log`: `fatal: a frame's commands are more than 4096 KB`. Jatah perintah GPU per gambar tetap 4 MB; split screen ramai (rata-rata sampai 1.700 draw per gambar) melewatinya dan port memanggil `abort`. Batas itu ada sejak awal, bukan dari v0.1.3. `boot.log` tidak memuat pesannya: baca `console.log`.
+- Patch 0017: blok tambahan 2 MB, disimpan per slot gambar dan dipakai lagi. `[deko3d] a frame's commands passed ...` di log saat pertama kali terjadi.
+- Uji PC: build dengan jatah dikecilkan ke 128 KB melewati batas sejak detik 45 dan selesai bersih (249 detik); build biasa juga bersih. Dua pemain dan jatah 4 MB yang penuh belum diuji.
+- Performa sesi itu: rata-rata 28,4 ms per gambar, CPU 1017-1020 MHz.
